@@ -1,0 +1,15 @@
+[package]
+name = "layerlens-egui"
+description = "An egui viewport widget for LayerLens scenes (orbit, pan, zoom, light, overlays, settle delay)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+layerlens-render = { workspace = true, default-features = false }
+egui.workspace = true
+egui-wgpu.workspace = true
+
+[lints]
+workspace = true

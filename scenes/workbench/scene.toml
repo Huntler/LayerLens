@@ -1,0 +1,59 @@
+# Workbench: a black self-healing cutting mat on a desk against a pale mint wall, with an open iFixit-style
+# precision bit kit on the right (bits in slanted foam holes, sockets, a knurled driver with a blue cap, an
+# extension bar) and its lid lying open side up on the left. Modelled after phone photos of a real desk;
+# everything is procedural geometry around the print.
+label = "BENCH"
+description = "A cutting mat on a workbench with an open precision bit kit and its lid."
+order = 4
+
+[camera]
+# A phone photo from the front, about 45° down.
+yaw = 0.0
+pitch = 0.78
+zoom = 1.0
+# Show at least a 200 × 140 mm patch of the mat so the kit and box corners come into frame.
+frame_min = [200.0, 140.0]
+focus = "center"
+
+[lens]
+dof = true
+aperture_mm = 1.6
+vignette = true
+vignette_strength = 0.6
+model = "27mm"
+
+[plate]
+default = "smooth"
+
+[light]
+# Daylight from a window about 1 × 1 m, 1.5 m away behind the desk (R2): a brightness gradient across the mat
+# and the wall, shadows sharp at contact and soft farther away. A cool-white ceiling and the mint wall at the horizon.
+key = [2.05, 2.05, 2.0]
+kind = "window"
+distance = 1500.0
+size = [1000.0, 1000.0]
+horizon = [0.50, 0.58, 0.55]
+zenith = [0.80, 0.82, 0.84]
+ground = [0.16, 0.16, 0.155]
+
+[colors]
+# The black mat under the print (shows through translucent bottoms).
+under = [0.021, 0.021, 0.023]
+backdrop = [0.40, 0.47, 0.44]
+
+[[texture]]
+slot = 0
+# The digits 0–9 for the mat's centimetre numbers (Inter SemiBold, one 96 × 128 cell each, coverage in .r).
+file = "digits.png"
+srgb = false
+
+[params]
+values = [
+    [0.019, 0.019, 0.020, 0.52],   # [0]: mat black (linear rgb), roughness
+    [0.74, 0.74, 0.72, 0.55],      # [1]: mat print ink (linear rgb), roughness
+    [0.56, 0.69, 0.64, 0.92],      # [2]: wall paint (linear rgb), roughness
+    [1.0, 1.0, 1.0, 1.0],          # [3]: wear: cuts, scuffs, dust, ink wear (0 = a new mat)
+    [-0.70, 0.0, 0.0, 0.0],        # [4]: kit rotation about z (radians)
+    [0.35, 1.2, 1.0, 1.0],         # [5]: mat warp (mm), lifted mat edges (mm), smudges on the mat, dust on the desk
+    [1.0, 0.0, 0.0, 0.0],          # [6]: clutter (tape, pencil, socket, trunking): 1 on, 0 off
+]

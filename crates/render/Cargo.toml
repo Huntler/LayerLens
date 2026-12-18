@@ -1,0 +1,30 @@
+[package]
+name = "layerlens-render"
+description = "wgpu path tracer for LayerLens: settings, progressive refinement, SVGF denoiser, still images."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["settings-book"]
+## Embeds EB Garamond and typesets the book pages.
+settings-book = ["dep:ab_glyph"]
+
+[dependencies]
+layerlens-gcode.workspace = true
+layerlens-voxel.workspace = true
+layerlens-optics.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+image.workspace = true
+ab_glyph = { workspace = true, optional = true }
+pollster.workspace = true
+thiserror.workspace = true
+log.workspace = true
+serde.workspace = true
+toml.workspace = true
+rayon.workspace = true
+
+[lints]
+workspace = true

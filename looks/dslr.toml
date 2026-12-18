@@ -1,0 +1,37 @@
+# DSLR: a full-frame camera, 50 mm f/2.8, a RAW file developed gently (IMPROVEMENT.md profiles table).
+#
+# PROVISIONAL NUMBERS, set by eye; not fitted to reference photos yet (see "How to tune them" in IMPROVEMENT.md).
+# Still to come: shallow depth of field with 7-blade polygon highlights (R6).
+label = "DSLR"
+description = "A full-frame camera with a 50 mm lens, RAW developed gently: fine grain, neutral filmic curve, 3:2."
+order = 2
+
+[noise]
+# ISO 200 on a big sensor: fine brightness grain, almost no colour noise, and no smoothing.
+iso = 200
+shot = 0.00009
+read = 0.0004
+chroma = 0.08
+
+[glare]
+# A faint glow; good coatings keep the veiling flare low.
+glow = 0.01
+glow_radii = [0.002, 0.01, 0.04]
+veil = 0.025
+
+[tone]
+# A neutral filmic curve: a gentle shoulder from 0.7, barely lifted blacks, accurate white balance.
+contrast = 1.0
+toe = 0.002
+shoulder = 0.7
+saturation_knee = 0.16
+saturation_compress = 0.2
+
+[lens]
+# Slight colour fringing and the natural vignetting of a fast 50 mm, a little softness in the corners.
+chromatic_aberration = 0.0008
+vignette = 0.6
+corner_softness = 0.0006
+
+[frame]
+aspect = [3, 2]

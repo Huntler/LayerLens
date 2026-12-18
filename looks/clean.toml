@@ -1,0 +1,7 @@
+# Clean: the render as the path tracer develops it. No noise, glare or camera colour handling.
+#
+# This is the reference for colour accuracy (SPEC A3) and the default for technical checks. With every effect off,
+# LayerLens skips the CPU develop stage entirely and saves the GPU's own output, bit for bit.
+label = "CLEAN"
+description = "The render as is: no noise, no glare, the film shoulder. The reference for colour checks."
+order = 0

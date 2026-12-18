@@ -1,0 +1,20 @@
+[package]
+name = "layerlens-gcode"
+description = "G-code parser and interpreter for LayerLens: turns FFF G-code into per-layer toolpaths."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["gcode-3mf"]
+gcode-3mf = ["dep:zip"]
+
+[dependencies]
+rayon.workspace = true
+zip = { workspace = true, optional = true }
+thiserror.workspace = true
+log.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,42 @@
+# Book on a pillow (§8.2), for flat prints: bookmarks, cards, coasters.
+label = "BOOK"
+description = "An open book on a knitted pillow, for flat prints."
+order = 2
+
+[auto]
+# Picked automatically for prints lower than this.
+max_print_height_mm = 5.0
+
+[camera]
+yaw = 0.0
+pitch = 1.36
+zoom = 0.31
+# Frame at least a bookmark, so small prints still show the book and pillow.
+frame_min = [120.0, 40.0]
+focus = "top"
+
+[lens]
+dof = true
+aperture_mm = 7.0
+vignette = true
+vignette_strength = 1.0
+
+[light]
+# Daylight from a window 1.2 m away (R2), as when reading: the light falls off across the pages.
+kind = "window"
+distance = 1200.0
+size = [800.0, 1000.0]
+key = [2.2, 2.1, 1.95]
+horizon = [0.62, 0.58, 0.52]
+zenith = [0.78, 0.82, 0.88]
+ground = [0.08, 0.075, 0.07]
+
+[colors]
+# White paper under the print (translucency).
+under = [0.82, 0.80, 0.75]
+backdrop = [0.05, 0.05, 0.06]
+
+[[texture]]
+slot = 0
+# Two facing pages of lorem ipsum in EB Garamond, 12 px/mm, coverage in the red channel.
+generator = "typeset-pages"

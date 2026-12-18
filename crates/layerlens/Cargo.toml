@@ -1,0 +1,30 @@
+[package]
+name = "layerlens"
+description = "LayerLens: photo-realistic renders of sliced 3D prints (G-code). Facade crate with one-call helpers."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["gcode-3mf", "settings-book"]
+gcode-3mf = ["layerlens-gcode/gcode-3mf"]
+settings-book = ["layerlens-render/settings-book"]
+## Prusa binary G-code (not implemented yet).
+bgcode = []
+## The egui viewport widget.
+egui = ["dep:layerlens-egui"]
+
+[dependencies]
+layerlens-gcode = { workspace = true, default-features = false }
+layerlens-voxel.workspace = true
+layerlens-optics.workspace = true
+layerlens-render = { workspace = true, default-features = false }
+layerlens-egui = { workspace = true, optional = true }
+serde.workspace = true
+toml.workspace = true
+thiserror.workspace = true
+log.workspace = true
+
+[lints]
+workspace = true

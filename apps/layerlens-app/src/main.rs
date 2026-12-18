@@ -1,0 +1,106 @@
+//! LayerLens: the standalone application (GUI by default) and the command-line interface (with a subcommand).
+#![allow(missing_docs)]
+
+mod app;
+mod cli;
+mod jobs;
+mod scenes;
+mod screenshot;
+mod theme;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let code = match args.first().map(String::as_str) {
+        Some("render") => cli::render(&args[1..]),
+        Some("info") => cli::info(&args[1..]),
+        Some("scenes") => cli::scenes(&args[1..]),
+        Some("looks") => cli::looks(&args[1..]),
+        Some("screenshot") => cli::screenshot(&args[1..]),
+        Some("--help" | "-h" | "help") => {
+            println!("{}", cli::USAGE);
+            0
+        }
+        Some("--version" | "-V") => {
+            println!("layerlens {}", env!("CARGO_PKG_VERSION"));
+            0
+        }
+        _ => {
+            // `layerlens [FILE] [--scenes DIR]…`
+            let mut file = None;
+            let mut scenes = Vec::new();
+            let mut it = args.iter();
+            while let Some(a) = it.next() {
+                if a == "--scenes" {
+                    scenes.extend(it.next().map(PathBuf::from));
+                } else if !a.starts_with("--") {
+                    file = Some(PathBuf::from(a));
+                }
+            }
+            gui(file, scenes)
+        }
+    };
+    std::process::exit(code);
+}
+
+/// Device limits and features the app asks for (the adapter's maxima for storage buffers, so big volumes fit;
+/// timestamp queries when available, for frame pacing).
+pub fn device_descriptor(adapter: &layerlens::render::wgpu::Adapter) -> layerlens::render::wgpu::DeviceDescriptor<'static> {
+    layerlens::render::wgpu::DeviceDescriptor {
+        label: Some("layerlens"),
+        required_features: layerlens::render::optional_features(adapter),
+        required_limits: layerlens::render::required_limits(adapter),
+        ..Default::default()
+    }
+}
+
+struct GuiApp {
+    app: app::App,
+}
+
+impl eframe::App for GuiApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.app.ui(ui);
+    }
+}
+
+fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>) -> i32 {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("LayerLens")
+        .with_inner_size([1440.0, 900.0])
+        .with_min_inner_size([1100.0, 640.0])
+        .with_drag_and_drop(true);
+    if cfg!(target_os = "macos") {
+        viewport = viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false);
+    } else {
+        viewport = viewport.with_decorations(false);
+    }
+    let mut wgpu_options = egui_wgpu::WgpuConfiguration::default();
+    if let egui_wgpu::WgpuSetup::CreateNew(c) = &mut wgpu_options.wgpu_setup {
+        c.device_descriptor = Arc::new(device_descriptor);
+        c.power_preference = layerlens::render::wgpu::PowerPreference::HighPerformance;
+    }
+    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Wgpu, wgpu_options, centered: true, ..Default::default() };
+    let result = eframe::run_native(
+        "LayerLens",
+        options,
+        Box::new(move |cc| {
+            let rs = cc.wgpu_render_state.clone().ok_or("the wgpu renderer is not available")?;
+            let mut app = app::App::with_scenes(&cc.egui_ctx, rs, false, &scene_dirs);
+            if let Some(f) = file {
+                app.open(f, None);
+            }
+            Ok(Box::new(GuiApp { app }))
+        }),
+    );
+    match result {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("LayerLens couldn't start: {e}.");
+            2
+        }
+    }
+}

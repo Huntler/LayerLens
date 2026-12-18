@@ -1,0 +1,49 @@
+# Snapshot: a quick hand-held phone photo (IMPROVEMENT.md profiles table). The Phone look, plus a stronger roll,
+# off-centre framing, a little camera shake, +0.3 EV over-exposure and ISO 1600 noise.
+#
+# PROVISIONAL NUMBERS, set by eye; not fitted to reference photos yet.
+label = "SNAPSHOT"
+description = "A quick hand-held phone photo: tilted, off-centre, a touch of shake, over-exposed, ISO 1600."
+order = 3
+
+[noise]
+iso = 1600
+shot = 0.00013
+read = 0.0006
+chroma = 0.4
+smooth_luma = 0.75
+smooth_chroma = 0.95
+
+[glare]
+glow = 0.018
+glow_radii = [0.003, 0.012, 0.045]
+veil = 0.07
+
+[tone]
+contrast = 1.06
+toe = 0.004
+shoulder = 0.6
+white_balance_k = 350
+tint = 0.01
+saturation_knee = 0.13
+saturation_compress = 0.5
+exposure_ev = 0.3
+
+[lens]
+chromatic_aberration = 0.0006
+vignette = 0.25
+corner_softness = 0.0004
+
+[processing]
+sharpen = 0.8
+sharpen_radius = 1.3
+local_tone = 0.2
+local_tone_radius = 0.04
+jpeg_quality = 86
+
+[frame]
+aspect = [4, 3]
+roll_deg = 1.6
+composition = 0.6
+# A short blur trail (about 4 px on a 2048 image).
+shake = 0.0016
