@@ -24,6 +24,8 @@ mod threemf;
 
 use std::path::Path;
 
+use layerlens_optics as optics;
+
 pub use layerlens_toolpath::{Bounds, Cancel, Feature, Flavour, Header, Layer, Progress, Report, Segment, Tool, Toolpaths, Travel};
 #[cfg(feature = "gcode-3mf")]
 pub use threemf::{plate_bytes_3mf, plates_3mf, read_3mf};
@@ -78,6 +80,25 @@ impl Default for Options {
             min_width_estimate_len: 0.05,
             width_from_e: false,
         }
+    }
+}
+
+/// Filaments from a print's header, completed from a library.
+pub trait HeaderFilaments {
+    /// One filament per tool: the header colour, TD and surface from the closest library entry (or estimated).
+    fn header_filaments(&self, library: &optics::Library) -> Vec<optics::Filament>;
+}
+
+impl HeaderFilaments for Toolpaths {
+    fn header_filaments(&self, library: &optics::Library) -> Vec<optics::Filament> {
+        self.tools
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let color = t.color.unwrap_or(optics::DEFAULT_PALETTE[i % optics::DEFAULT_PALETTE.len()]);
+                library.resolve(color, t.name.as_deref())
+            })
+            .collect()
     }
 }
 

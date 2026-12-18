@@ -142,6 +142,6 @@ pub fn take(file: Option<PathBuf>, out: &Path, size: [u32; 2], page: Page, advan
         pixels.extend_from_slice(&data[s..s + (px[0] * 4) as usize]);
     }
     drop(data);
-    let img = layerlens::render::Image { width: px[0], height: px[1], pixels, metadata: Vec::new() };
+    let img = layerlens_render::Image { width: px[0], height: px[1], pixels, metadata: Vec::new() };
     img.save_png(out).map_err(|e| (EXIT_INPUT, e.to_string()))
 }

@@ -1867,21 +1867,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "layerlens"
-version = "0.1.0"
-dependencies = [
- "layerlens-egui",
- "layerlens-gcode",
- "layerlens-optics",
- "layerlens-render",
- "layerlens-voxel",
- "log",
- "serde",
- "thiserror 2.0.21",
- "toml",
-]
-
-[[package]]
 name = "layerlens-app"
 version = "0.1.0"
 dependencies = [
@@ -1890,12 +1875,16 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "env_logger",
- "layerlens",
  "layerlens-egui",
+ "layerlens-gcode",
+ "layerlens-optics",
+ "layerlens-render",
+ "layerlens-voxel",
  "log",
  "pollster 0.4.0",
  "rfd",
  "serde",
+ "thiserror 2.0.21",
  "toml",
 ]
 
@@ -1912,6 +1901,7 @@ dependencies = [
 name = "layerlens-gcode"
 version = "0.1.0"
 dependencies = [
+ "layerlens-optics",
  "layerlens-toolpath",
  "log",
  "rayon",

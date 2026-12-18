@@ -2,7 +2,8 @@
 
 A **scene** is the environment the print is photographed in: the studio desk, the book on a pillow, the print bed,
 the workbench.
-Each scene is a folder in `scenes/`:
+Each scene is a folder. `studio`, `book` and the template ship with the renderer (`crates/render/scenes/`), `bed` and
+`workbench` with the LayerLens app (`scenes/`). Put your own in the app's `scenes/`:
 
 ```
 scenes/
@@ -22,9 +23,9 @@ something else (the print on the GPU).
 ## Quick start
 
 ```sh
-cp -r scenes/_template scenes/workbench       # the folder name is the scene's id
-$EDITOR scenes/workbench/scene.toml           # label, camera, light …
-$EDITOR scenes/workbench/scene.wgsl           # geometry and materials
+cp -r crates/render/scenes/_template scenes/desk   # the folder name is the scene's id
+$EDITOR scenes/desk/scene.toml                # label, camera, light …
+$EDITOR scenes/desk/scene.wgsl                # geometry and materials
 layerlens scenes                              # lists every scene and compiles each on the GPU
 layerlens demo_assets/benchy-medium.gcode.3mf # the new scene appears in the scene picker
 ```
@@ -43,10 +44,11 @@ layerlens render print.gcode.3mf --setting workbench --out shot.png --size 2048x
 
 Later sources override earlier ones with the same id:
 
-1. **Built-in:** the repository's `scenes/` folder, embedded into the binary at build time. Adding a folder here and
-   rebuilding ships it.
-2. **`./scenes`** in the current directory, when it exists. Running from a checkout therefore loads the repository's
-   scenes from disk, so they hot-reload without a rebuild.
+1. **Built-in:** embedded into the binary at build time. A folder added to `crates/render/scenes/` is embedded
+   automatically; one in the app's `scenes/` must also be listed in `apps/layerlens-app/src/scenes.rs`.
+2. **`./scenes`** in the current directory, when it exists. Running from a checkout therefore loads the app's
+   scenes from disk, so they hot-reload without a rebuild. For `studio` and `book`, add
+   `--scenes crates/render/scenes`.
 3. **The user's config folder:** `~/Library/Application Support/de.layerlens.LayerLens/scenes` (macOS),
    `~/.config/layerlens/scenes` (Linux), `%APPDATA%\layerlens\LayerLens\config\scenes` (Windows).
 4. **`LAYERLENS_SCENES`:** one or more folders, separated like `PATH`.

@@ -46,6 +46,17 @@ pub struct CameraFrame {
     pub half_diag: f32,
 }
 
+/// Changes to a still's framing that a look asks for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Framing {
+    /// Output size in pixels.
+    pub size: [u32; 2],
+    /// Camera roll in radians.
+    pub roll: f32,
+    /// The pixel the print's centre is aimed at, if off-centre.
+    pub aim: Option<[f32; 2]>,
+}
+
 pub(crate) fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }

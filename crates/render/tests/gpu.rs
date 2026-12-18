@@ -290,7 +290,7 @@ fn builtin_scenes_and_template_compile() {
     for d in render::Catalog::builtin().all() {
         render::compile_setting(&device, &queue, d).unwrap_or_else(|e| panic!("{e}"));
     }
-    let tmpl = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/_template");
+    let tmpl = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenes/_template");
     let root = scene_folder(
         "template",
         &std::fs::read_to_string(tmpl.join("scene.toml")).expect("toml"),
@@ -356,6 +356,7 @@ fn broken_scene_is_reported() {
         .expect("fallback renders");
 }
 
+#[cfg(feature = "looks")]
 /// Looks: Clean takes the plain GPU path (identical bytes); the linear readback developed on the CPU at a vanishing
 /// strength matches the GPU's own develop pass, across tile borders; a look with a seed is deterministic (A7).
 #[test]

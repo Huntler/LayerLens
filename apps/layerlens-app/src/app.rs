@@ -3,14 +3,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::lens::{self, LensScene};
 use egui::{Align2, Color32, CursorIcon, Frame, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, ViewportCommand};
-use layerlens::gcode::{Feature, Toolpaths};
-use layerlens::lens::{self, LensScene};
-use layerlens::optics::{self, Filament, Library, Surface};
-use layerlens::render::{self, Camera, Catalog, ColorBy, Light, Looks, Scene, Setting, SettingDef, View};
-use layerlens::voxel::{self, Resolution, Volume};
-use layerlens::{HeaderFilaments, gcode};
 use layerlens_egui::SceneView;
+use layerlens_gcode::{self as gcode, HeaderFilaments};
+use layerlens_gcode::{Feature, Toolpaths};
+use layerlens_optics::{self as optics, Filament, Library, Surface};
+use layerlens_render::{self as render, Camera, Catalog, ColorBy, Light, Looks, Scene, Setting, SettingDef, View};
+use layerlens_voxel::{self as voxel, Resolution, Volume};
 
 use crate::jobs::Job;
 use crate::theme::{self, Icon, Type, m, tok};
@@ -225,7 +225,7 @@ impl App {
             last_scene_setting: None,
             current_path: None,
             export_started: None,
-            catalog: Catalog::builtin(),
+            catalog: crate::scenes::builtin(),
             last_scene_check: std::time::Instant::now(),
             looks: Looks::builtin(),
             look: "clean".into(),
@@ -259,7 +259,7 @@ impl App {
         let fil_d = if self.adv[0] && (self.fil_diameter - 1.75).abs() > 1e-3 { Some(self.fil_diameter) } else { None };
         let work = move |progress: &dyn gcode::Progress, cancel: &gcode::Cancel| -> Result<Loaded, String> {
             let opts = gcode::Options { filament_diameter_override: fil_d, ..Default::default() };
-            let l = layerlens::load(&path, plate, &opts, progress, cancel).map_err(|e| e.to_string())?;
+            let l = crate::load::load(&path, plate, &opts, progress, cancel).map_err(|e| e.to_string())?;
             let mut filaments = l.paths.header_filaments(&library);
             let mut setting = catalog.auto(l.paths.model_bounds.size()[2]).map(Setting::new).unwrap_or_default();
             if let Some(b) = &l.paths.header.bed_type {

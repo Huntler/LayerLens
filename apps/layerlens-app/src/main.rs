@@ -4,6 +4,8 @@
 mod app;
 mod cli;
 mod jobs;
+mod lens;
+mod load;
 mod scenes;
 mod screenshot;
 mod theme;
@@ -48,11 +50,11 @@ fn main() {
 
 /// Device limits and features the app asks for (the adapter's maxima for storage buffers, so big volumes fit;
 /// timestamp queries when available, for frame pacing).
-pub fn device_descriptor(adapter: &layerlens::render::wgpu::Adapter) -> layerlens::render::wgpu::DeviceDescriptor<'static> {
-    layerlens::render::wgpu::DeviceDescriptor {
+pub fn device_descriptor(adapter: &layerlens_render::wgpu::Adapter) -> layerlens_render::wgpu::DeviceDescriptor<'static> {
+    layerlens_render::wgpu::DeviceDescriptor {
         label: Some("layerlens"),
-        required_features: layerlens::render::optional_features(adapter),
-        required_limits: layerlens::render::required_limits(adapter),
+        required_features: layerlens_render::optional_features(adapter),
+        required_limits: layerlens_render::required_limits(adapter),
         ..Default::default()
     }
 }
@@ -81,7 +83,7 @@ fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>) -> i32 {
     let mut wgpu_options = egui_wgpu::WgpuConfiguration::default();
     if let egui_wgpu::WgpuSetup::CreateNew(c) = &mut wgpu_options.wgpu_setup {
         c.device_descriptor = Arc::new(device_descriptor);
-        c.power_preference = layerlens::render::wgpu::PowerPreference::HighPerformance;
+        c.power_preference = layerlens_render::wgpu::PowerPreference::HighPerformance;
     }
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Wgpu, wgpu_options, centered: true, ..Default::default() };
     let result = eframe::run_native(

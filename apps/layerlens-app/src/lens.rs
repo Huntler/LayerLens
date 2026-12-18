@@ -3,8 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::gcode::Feature;
-use crate::{optics, render, voxel};
+use layerlens_gcode::Feature;
+use layerlens_optics as optics;
+use layerlens_render as render;
+use layerlens_voxel as voxel;
 
 /// The header line.
 pub const MAGIC: &[u8] = b"LAYERLENS SCENE 1\n";

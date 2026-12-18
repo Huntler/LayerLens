@@ -4,12 +4,12 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use layerlens::HeaderFilaments;
-use layerlens::gcode::{self, Feature};
-use layerlens::lens;
-use layerlens::optics::{self, Library};
-use layerlens::render::{self, Camera, Light, Setting};
-use layerlens::voxel::{self, Resolution};
+use crate::lens;
+use layerlens_gcode::HeaderFilaments;
+use layerlens_gcode::{self as gcode, Feature};
+use layerlens_optics::{self as optics, Library};
+use layerlens_render::{self as render, Camera, Light, Setting};
+use layerlens_voxel::{self as voxel, Resolution};
 
 pub const USAGE: &str = "\
 layerlens [FILE] [--scenes DIR]      open the GUI (optionally with a .gcode, .gcode.3mf or .lens file)
@@ -145,7 +145,7 @@ pub fn render(a: &[String]) -> i32 {
     };
     let plate = args.get("--plate").and_then(|s| s.parse().ok());
     let cancel = gcode::Cancel::new();
-    let mut loaded = match layerlens::load(&input, plate, &gcode::Options::default(), &progress, &cancel) {
+    let mut loaded = match crate::load::load(&input, plate, &gcode::Options::default(), &progress, &cancel) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("\nCouldn't open {}: {e}.", input.display());
@@ -534,7 +534,7 @@ pub fn info(a: &[String]) -> i32 {
         return EXIT_INPUT;
     };
     let cancel = gcode::Cancel::new();
-    let loaded = match layerlens::load(&input, args.get("--plate").and_then(|s| s.parse().ok()), &gcode::Options::default(), &(), &cancel) {
+    let loaded = match crate::load::load(&input, args.get("--plate").and_then(|s| s.parse().ok()), &gcode::Options::default(), &(), &cancel) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("Couldn't open {}: {e}.", input.display());

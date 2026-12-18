@@ -1,7 +1,7 @@
 //! Scenes (called *settings* in the spec and the API): data-driven environments the print is shown in.
 //!
 //! A scene is a folder with a `scene.toml` manifest and a `scene.wgsl` shader implementing three functions
-//! (`scene_trace`, `scene_surface`, `scene_background`), plus optional texture files. The workspace's `scenes/`
+//! (`scene_trace`, `scene_surface`, `scene_background`), plus optional texture files. This crate's `scenes/`
 //! folder is embedded at build time ([`Catalog::builtin`]); more folders can be loaded at runtime
 //! ([`Catalog::load_dir`]) and hot-reloaded ([`Catalog::reload_changed`]). See `scenes/README.md`.
 
@@ -400,21 +400,27 @@ pub struct Catalog {
 static BUILTIN_CATALOG: OnceLock<Catalog> = OnceLock::new();
 
 impl Catalog {
-    /// The scenes embedded from the workspace's `scenes/` folder at build time.
+    /// The scenes embedded from this crate's `scenes/` folder at build time.
     pub fn builtin() -> Catalog {
         BUILTIN_CATALOG
             .get_or_init(|| {
                 let mut c = Catalog::default();
                 for (id, files) in builtin::BUILTIN {
-                    let map: BTreeMap<String, Vec<u8>> = files.iter().map(|(n, b)| (n.to_string(), b.to_vec())).collect();
-                    match SettingDef::build(id, &map, None, Vec::new()) {
-                        Ok(d) => c.insert(d),
-                        Err(e) => log::error!("built-in {e}"),
+                    if let Err(e) = c.add(id, files) {
+                        log::error!("built-in {e}");
                     }
                 }
                 c
             })
             .clone()
+    }
+
+    /// Adds a scene from memory, for applications that embed their own: `files` are the (name, bytes) of a scene
+    /// folder. It replaces a scene with the same id.
+    pub fn add(&mut self, id: &str, files: &[(&str, &[u8])]) -> Result<(), SceneError> {
+        let files = files.iter().map(|(n, b)| (n.to_string(), b.to_vec())).collect();
+        self.insert(SettingDef::build(id, &files, None, Vec::new())?);
+        Ok(())
     }
 
     fn insert(&mut self, d: SettingDef) {
@@ -541,12 +547,13 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(feature = "settings-book")]
     fn builtins_parse() {
         let c = Catalog::builtin();
         let ids: Vec<&str> = c.all().iter().map(|d| d.id.as_str()).collect();
-        assert_eq!(ids, ["studio", "book", "bed", "workbench"]);
+        assert_eq!(ids, ["studio", "book"]);
         assert_eq!(c.auto(2.0).map(|d| d.id.clone()).as_deref(), Some("book"));
-        assert_eq!(c.auto(20.0).map(|d| d.id.clone()).as_deref(), Some("bed"));
+        assert_eq!(c.auto(20.0).map(|d| d.id.clone()).as_deref(), Some("studio"));
         assert!(c.get("book").is_some_and(|d| d.textures.len() == 1));
     }
 

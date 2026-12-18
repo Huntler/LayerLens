@@ -131,5 +131,7 @@
   curve at strength → 0 matches the GPU to within 1 level (GPU test `looks_develop_linear_stills`). Noise comes
   from a hash of (seed, pixel), so it doesn't depend on thread order. Looks apply to saved stills only; the live
   viewport stays Clean.
-- `cargo package` would not include the workspace-level `scenes/`, `looks/` or `assets/` folders. Publishing the crates needs
-  them copied into the crate (not done).
+- **The crates are an engine, LayerLens is an app on top of it.** The facade crate `layerlens` is gone: `.lens` files and
+  file loading moved into the app, `HeaderFilaments` into `layerlens-gcode`. Scenes, looks and the font the renderer
+  embeds live in `crates/render`, so the crate has every file it needs. The bed and workbench scenes belong to the app,
+  which adds them with `Catalog::add`; without them, tall prints fall back to the studio.

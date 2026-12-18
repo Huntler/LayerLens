@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/toolpath", "crates/gcode", "crates/optics", "crates/voxel", "crates/render", "crates/egui", "crates/layerlens", "apps/layerlens-app"]
+members = ["crates/toolpath", "crates/gcode", "crates/optics", "crates/voxel", "crates/render", "crates/egui", "apps/layerlens-app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,7 +16,6 @@ layerlens-voxel = { path = "crates/voxel", version = "0.1.0" }
 layerlens-optics = { path = "crates/optics", version = "0.1.0" }
 layerlens-render = { path = "crates/render", version = "0.1.0" }
 layerlens-egui = { path = "crates/egui", version = "0.1.0" }
-layerlens = { path = "crates/layerlens", version = "0.1.0" }
 eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "accesskit", "wayland", "x11"] }
 egui = "0.37"
 egui-wgpu = "0.37"

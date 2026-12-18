@@ -483,15 +483,16 @@ other GPU load.
 layerlens/
 ├── Cargo.toml                 workspace; shared lints and dependency versions
 ├── crates/
+│   ├── toolpath/  layerlens-toolpath the print as data: Toolpaths          (no GPU, no UI)
 │   ├── gcode/     layerlens-gcode    parse + interpret → Toolpaths          (no GPU, no UI)
 │   ├── voxel/     layerlens-voxel    Toolpaths → Volume                     (no GPU, no UI)
 │   ├── optics/    layerlens-optics   filaments, TD model, colour maths      (no GPU, no UI)
 │   ├── render/    layerlens-render   wgpu path tracer, settings, denoiser  (no UI)
-│   ├── egui/      layerlens-egui     an egui viewport widget around render  (optional for hosts)
-│   └── layerlens/ layerlens          facade: re-exports + one-call helpers
+│   └── egui/      layerlens-egui     an egui viewport widget around render  (optional for hosts)
 ├── apps/
 │   └── layerlens-app/  the standalone application and CLI (one binary)
-└── assets/fonts/  Inter, Archivo, Geist Mono, EB Garamond (+ OFL licence files)
+├── scenes/        the app's own scenes: bed, workbench
+└── assets/fonts/  Inter, Archivo, Geist Mono (+ OFL licence files)
 ```
 
 ### 11.2 Data flow

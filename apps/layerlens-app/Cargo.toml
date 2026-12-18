@@ -12,7 +12,10 @@ name = "layerlens"
 path = "src/main.rs"
 
 [dependencies]
-layerlens = { workspace = true, features = ["egui"] }
+layerlens-gcode.workspace = true
+layerlens-voxel.workspace = true
+layerlens-optics.workspace = true
+layerlens-render.workspace = true
 layerlens-egui.workspace = true
 eframe.workspace = true
 egui.workspace = true
@@ -24,6 +27,7 @@ env_logger.workspace = true
 pollster.workspace = true
 serde.workspace = true
 toml.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

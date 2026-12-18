@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use layerlens::gcode::{Cancel, Progress};
+use layerlens_gcode::{Cancel, Progress};
 
 struct Shared<T> {
     stage: String,

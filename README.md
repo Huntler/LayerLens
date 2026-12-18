@@ -33,9 +33,9 @@ scene, `[` `]` layers (LAYERS tab), Home hero camera.
 
 ## Scenes
 
-The environments (studio, book on a pillow, print bed, workbench) are folders in [`scenes/`](scenes/README.md): a `scene.toml`
+The environments (studio, book on a pillow, print bed, workbench) are folders: a `scene.toml`
 manifest and a `scene.wgsl` shader each. Add your own there, or in the config folder, and they hot-reload while the
-app runs. `layerlens scenes` lists and validates them. The [scene guide](scenes/README.md) covers the interface, the
+app runs. `layerlens scenes` lists and validates them. The [scene guide](crates/render/scenes/README.md) covers the interface, the
 manifest and how to make scenes look real.
 
 ## Workspace
@@ -48,10 +48,12 @@ manifest and how to make scenes look real.
 | `layerlens-voxel` | stadium rasteriser → sparse brick `Volume`, budget and presets |
 | `layerlens-render` | wgpu path tracer, settings, SVGF denoiser, stills, CPU reference |
 | `layerlens-egui` | `SceneView` widget for egui/eframe hosts |
-| `layerlens` | facade, `.lens` scene files, `HeaderFilaments`, one-call helpers |
-| `apps/layerlens-app` | the `layerlens` binary (GUI + CLI) |
+| `apps/layerlens-app` | the `layerlens` binary (GUI + CLI), `.lens` scene files, the bed and workbench scenes |
 
-Library example: `cargo run --release -p layerlens --example headless -- in.gcode out.png`.
+The crates are the render engine and know nothing about the app. `layerlens-render` has two optional features, both on by
+default: `settings-book` (the book scene and its font) and `looks` (photo post-processing).
+
+Library example: `cargo run --release -p layerlens-render --example render_file -- in.gcode out.png`.
 
 ## Status against §16 (measured on an Apple M3 Pro, idle GPU)
 

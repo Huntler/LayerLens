@@ -16,6 +16,7 @@ mod camera;
 pub mod cpu;
 mod gpu;
 mod image_out;
+#[cfg(feature = "looks")]
 pub mod look;
 mod scene;
 mod setting_gpu;
@@ -32,9 +33,12 @@ pub use scene::Scene;
 pub use setting_gpu::compile_setting;
 pub use settings::{Catalog, SceneError, SettingDef};
 
+#[cfg(feature = "looks")]
 pub use look::{Develop, LookDef, Looks};
 use std::sync::Arc;
-pub use viewport::{Hit, LinearImage, Status, Viewport, still, still_developed, still_with_progress};
+#[cfg(feature = "looks")]
+pub use viewport::still_developed;
+pub use viewport::{Hit, LinearImage, Status, Viewport, still, still_with_progress};
 
 pub use wgpu;
 
@@ -257,12 +261,9 @@ impl Setting {
         Setting::builtin_or_first("studio")
     }
     /// The built-in book on a pillow.
+    #[cfg(feature = "settings-book")]
     pub fn book() -> Setting {
         Setting::builtin_or_first("book")
-    }
-    /// The built-in print bed.
-    pub fn bed() -> Setting {
-        Setting::builtin_or_first("bed")
     }
     /// The same scene with its default options.
     pub fn defaults(&self) -> Setting {

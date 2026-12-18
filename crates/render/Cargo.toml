@@ -7,9 +7,11 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-default = ["settings-book"]
-## Embeds EB Garamond and typesets the book pages.
+default = ["settings-book", "looks"]
+## The book scene: embeds EB Garamond and typesets the pages.
 settings-book = ["dep:ab_glyph"]
+## Post-processing profiles that develop stills like a real camera.
+looks = []
 
 [dependencies]
 layerlens-toolpath.workspace = true

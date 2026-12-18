@@ -1,6 +1,6 @@
 //! Looks: named post-processing profiles that turn a linear still into a photo-like image (IMPROVEMENT.md P1–P7).
 //!
-//! A look is a TOML file in a `looks/` folder (its file name is the id). The workspace's `looks/` folder is
+//! A look is a TOML file in a `looks/` folder (its file name is the id). The crate's `looks/` folder is
 //! embedded at build time ([`Looks::builtin`]); more folders can be loaded at runtime ([`Looks::load_dir`]) and
 //! hot-reloaded ([`Looks::reload_changed`]), like scenes. Every effect defaults to off, so an empty file is the
 //! Clean look. Unknown keys are ignored, so files written for later effects still load.
@@ -30,6 +30,7 @@ use std::time::SystemTime;
 use serde::Deserialize;
 
 mod develop;
+pub use crate::camera::Framing;
 pub use develop::develop;
 
 mod builtin {
@@ -482,15 +483,4 @@ impl Develop {
         });
         Framing { size: out, roll, aim }
     }
-}
-
-/// The camera side of a look: see [`Develop::framing`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Framing {
-    /// Output size in pixels.
-    pub size: [u32; 2],
-    /// Camera roll in radians.
-    pub roll: f32,
-    /// The pixel the print's centre is aimed at, if off-centre.
-    pub aim: Option<[f32; 2]>,
 }

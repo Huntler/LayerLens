@@ -855,7 +855,7 @@ fn read_buffer(device: &wgpu::Device, queue: &wgpu::Queue, src: &wgpu::Buffer, l
 }
 
 /// A still image before the tone curve: linear RGB (scene-referred, diffuse white ≈ 1, after the vignette), the
-/// input of [`crate::look::develop`].
+/// input of the `looks` feature's CPU develop.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinearImage {
     /// Width in pixels.
@@ -884,12 +884,13 @@ struct StillRequest<'a> {
     progress: &'a dyn layerlens_toolpath::Progress,
     cancel: &'a layerlens_toolpath::Cancel,
     /// A look's camera roll and aim (P6); `None` frames as the camera says.
-    framing: Option<crate::look::Framing>,
+    framing: Option<crate::camera::Framing>,
 }
 
 /// The rendered tiles: display pixels (RGBA8) or linear colour, plus the metadata.
 enum Tiles {
     Display(Image),
+    #[cfg_attr(not(feature = "looks"), allow(dead_code))]
     Linear(LinearImage),
 }
 
@@ -927,6 +928,7 @@ pub fn still_with_progress(
     }
 }
 
+#[cfg(feature = "looks")]
 /// [`still_with_progress`] developed with a look (see [`crate::look`]). A look that changes nothing (Clean, or
 /// strength 0) takes the exact GPU path of [`still_with_progress`]; any other look renders linear colour and
 /// develops it on the CPU, so blurs and smoothing see the whole image instead of single tiles.

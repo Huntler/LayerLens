@@ -1,12 +1,12 @@
 LayerLens
 Copyright (c) 2026 the LayerLens authors. Licensed under MIT OR Apache-2.0.
 
-Bundled fonts (SIL Open Font License 1.1, see assets/fonts/licenses/):
+Bundled fonts (SIL Open Font License 1.1, see assets/fonts/licenses/ and crates/render/assets/):
 - Inter — The Inter Project Authors
 - Archivo — The Archivo Project Authors (Omnibus-Type)
 - Geist Mono — The Geist Project Authors (Vercel)
 - EB Garamond — The EB Garamond Project Authors (Georg Duffner, Octavio Pardo)
 
-The variable fonts are shipped in assets/fonts/. assets/fonts/static/ holds static instances generated from them
+The variable fonts are shipped in assets/fonts/ (EB Garamond in crates/render/assets/). assets/fonts/static/ holds static instances generated from them
 with fontTools (Archivo at weight 620 / width 118%, Inter 400/500/600 at optical size 14, Geist Mono 400/500/700,
 EB Garamond 400), because egui renders only a variable font's default instance.

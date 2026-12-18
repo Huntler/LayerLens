@@ -1,17 +1,17 @@
-//! Embeds the built-in scenes (every folder in the workspace's `scenes/`; folders starting with `_` are skipped) and
-//! the built-in looks (every `.toml` file in the workspace's `looks/`).
+//! Embeds the built-in scenes (every folder in `scenes/`; folders starting with `_` are skipped, `book` needs the
+//! `settings-book` feature) and the built-in looks (every `.toml` file in `looks/`).
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-/// A folder of the workspace. The path is read when the script runs: compiled in with `env!`, it would go stale when
+/// A folder of this crate. The path is read when the script runs: compiled in with `env!`, it would go stale when
 /// the project moves but `target/` stays.
-fn workspace_dir(name: &str) -> PathBuf {
-    Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join("../..").join(name)
+fn crate_dir(name: &str) -> PathBuf {
+    Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join(name)
 }
 
 fn main() {
-    let dir = workspace_dir("scenes");
+    let dir = crate_dir("scenes");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut out = String::from(
         "/// One embedded file: (name, bytes).\npub type File = (&'static str, &'static [u8]);\n/// Built-in scenes: (id, files).\npub static BUILTIN: &[(&str, &[File])] = &[\n",
@@ -21,6 +21,9 @@ fn main() {
     for e in scenes {
         let name = e.file_name().to_string_lossy().into_owned();
         if !e.path().is_dir() || name.starts_with('_') || name.starts_with('.') || !e.path().join("scene.toml").exists() {
+            continue;
+        }
+        if name == "book" && std::env::var_os("CARGO_FEATURE_SETTINGS_BOOK").is_none() {
             continue;
         }
         println!("cargo:rerun-if-changed={}", e.path().display());
@@ -44,7 +47,7 @@ fn main() {
 }
 
 fn looks() {
-    let dir = workspace_dir("looks");
+    let dir = crate_dir("looks");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut out = String::from("/// Built-in looks: (id, TOML bytes).\npub static BUILTIN: &[(&str, &[u8])] = &[\n");
     let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())).filter_map(Result::ok).collect();

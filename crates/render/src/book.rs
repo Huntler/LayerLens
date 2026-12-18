@@ -3,7 +3,7 @@
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 
-const FONT: &[u8] = include_bytes!("../../../assets/fonts/static/EBGaramond-400.ttf");
+const FONT: &[u8] = include_bytes!("../assets/EBGaramond-400.ttf");
 
 /// Texture resolution in pixels per mm.
 pub const PX_PER_MM: f32 = 12.0;
