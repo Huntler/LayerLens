@@ -85,6 +85,8 @@ fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>) -> i32 {
         c.device_descriptor = Arc::new(device_descriptor);
         c.power_preference = layerlens_render::wgpu::PowerPreference::HighPerformance;
     }
+    // A slow sample in the queue delays the next input, so queue as few frames as possible.
+    wgpu_options.surface.desired_maximum_frame_latency = Some(1);
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Wgpu, wgpu_options, centered: true, ..Default::default() };
     let result = eframe::run_native(
         "LayerLens",
