@@ -1,5 +1,5 @@
 [package]
-name = "layerlens-app"
+name = "layerlens"
 description = "LayerLens: the standalone application and command-line interface."
 version.workspace = true
 edition.workspace = true
