@@ -2,15 +2,21 @@
 //! the built-in looks (every `.toml` file in the workspace's `looks/`).
 
 use std::fmt::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// A folder of the workspace. The path is read when the script runs: compiled in with `env!`, it would go stale when
+/// the project moves but `target/` stays.
+fn workspace_dir(name: &str) -> PathBuf {
+    Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join("../..").join(name)
+}
 
 fn main() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes");
+    let dir = workspace_dir("scenes");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut out = String::from(
         "/// One embedded file: (name, bytes).\npub type File = (&'static str, &'static [u8]);\n/// Built-in scenes: (id, files).\npub static BUILTIN: &[(&str, &[File])] = &[\n",
     );
-    let mut scenes: Vec<_> = std::fs::read_dir(&dir).map(|r| r.filter_map(Result::ok).collect()).unwrap_or_default();
+    let mut scenes: Vec<_> = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())).filter_map(Result::ok).collect();
     scenes.sort_by_key(|e| e.file_name());
     for e in scenes {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -38,10 +44,10 @@ fn main() {
 }
 
 fn looks() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../looks");
+    let dir = workspace_dir("looks");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut out = String::from("/// Built-in looks: (id, TOML bytes).\npub static BUILTIN: &[(&str, &[u8])] = &[\n");
-    let mut files: Vec<_> = std::fs::read_dir(&dir).map(|r| r.filter_map(Result::ok).collect()).unwrap_or_default();
+    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())).filter_map(Result::ok).collect();
     files.sort_by_key(|e| e.file_name());
     for f in files {
         let path = f.path();
