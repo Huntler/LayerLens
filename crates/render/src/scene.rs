@@ -3,8 +3,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use layerlens_gcode::{Bounds, Feature};
 use layerlens_optics::Filament;
+use layerlens_toolpath::{Bounds, Feature};
 use layerlens_voxel::{self as voxel, Volume};
 use rayon::prelude::*;
 use wgpu::util::DeviceExt;

@@ -42,6 +42,7 @@ manifest and how to make scenes look real.
 
 | Crate | Role |
 |---|---|
+| `layerlens-toolpath` | the print as data (`Toolpaths`): the only input of the voxeliser and renderer |
 | `layerlens-gcode` | parser + interpreter → `Toolpaths`; `.gcode.3mf`; `synth` fixtures |
 | `layerlens-optics` | filaments, TD model, colour maths, library (TOML) |
 | `layerlens-voxel` | stadium rasteriser → sparse brick `Volume`, budget and presets |

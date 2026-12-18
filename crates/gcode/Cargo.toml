@@ -11,6 +11,7 @@ default = ["gcode-3mf"]
 gcode-3mf = ["dep:zip"]
 
 [dependencies]
+layerlens-toolpath.workspace = true
 rayon.workspace = true
 zip = { workspace = true, optional = true }
 thiserror.workspace = true

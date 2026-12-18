@@ -12,7 +12,7 @@ default = ["settings-book"]
 settings-book = ["dep:ab_glyph"]
 
 [dependencies]
-layerlens-gcode.workspace = true
+layerlens-toolpath.workspace = true
 layerlens-voxel.workspace = true
 layerlens-optics.workspace = true
 wgpu.workspace = true
@@ -25,6 +25,9 @@ log.workspace = true
 serde.workspace = true
 toml.workspace = true
 rayon.workspace = true
+
+[dev-dependencies]
+layerlens-gcode.workspace = true
 
 [lints]
 workspace = true

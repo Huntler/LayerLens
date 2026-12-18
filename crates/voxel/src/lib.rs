@@ -15,7 +15,7 @@
 mod build;
 mod wires;
 
-use layerlens_gcode::{Cancel, Progress, Toolpaths};
+use layerlens_toolpath::{Cancel, Progress, Toolpaths};
 
 pub use build::{Estimate, estimate_bytes};
 pub use wires::find_wires;

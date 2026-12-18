@@ -1,6 +1,6 @@
 //! String candidates (IMPROVEMENT.md R5): travels that cross air in their layer.
 
-use layerlens_gcode::Toolpaths;
+use layerlens_toolpath::Toolpaths;
 
 use crate::{MAX_WIRES, Wire};
 

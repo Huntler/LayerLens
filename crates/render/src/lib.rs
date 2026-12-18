@@ -368,11 +368,11 @@ impl Default for View {
 
 impl View {
     /// Whether a feature is hidden.
-    pub fn is_hidden(&self, f: layerlens_gcode::Feature) -> bool {
+    pub fn is_hidden(&self, f: layerlens_toolpath::Feature) -> bool {
         self.hidden_features & (1 << f as u16) != 0
     }
     /// Shows or hides a feature.
-    pub fn set_hidden(&mut self, f: layerlens_gcode::Feature, hidden: bool) {
+    pub fn set_hidden(&mut self, f: layerlens_toolpath::Feature, hidden: bool) {
         if hidden {
             self.hidden_features |= 1 << f as u16;
         } else {

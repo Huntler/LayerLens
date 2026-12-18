@@ -7,10 +7,13 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-layerlens-gcode.workspace = true
+layerlens-toolpath.workspace = true
 rayon.workspace = true
 thiserror.workspace = true
 log.workspace = true
+
+[dev-dependencies]
+layerlens-gcode.workspace = true
 
 [lints]
 workspace = true

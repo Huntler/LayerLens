@@ -2,9 +2,8 @@
 
 use std::f64::consts::{PI, TAU};
 
-use crate::header::Header;
 use crate::lexer::{Cmd, FeatTag, Lexed, PE, PF, PI as P_I, PJ, PR, PX, PY, PZ, Params};
-use crate::{Bounds, Cancel, Error, Feature, Layer, Options, Progress, Report, Segment, Tool, Toolpaths, Travel};
+use crate::{Bounds, Cancel, Error, Feature, Header, Layer, Options, Progress, Report, Segment, Tool, Toolpaths, Travel};
 
 #[derive(Default)]
 struct LayerBuild {

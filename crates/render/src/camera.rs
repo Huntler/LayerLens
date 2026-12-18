@@ -1,6 +1,6 @@
 //! The orbit camera.
 
-use layerlens_gcode::Bounds;
+use layerlens_toolpath::Bounds;
 
 use crate::{LensModel, SettingDef};
 

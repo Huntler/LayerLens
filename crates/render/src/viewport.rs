@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use layerlens_gcode::Feature;
+use layerlens_toolpath::Feature;
 use layerlens_voxel as voxel;
 
 use crate::camera::{self, CameraFrame};
@@ -881,8 +881,8 @@ struct StillRequest<'a> {
     light: &'a Light,
     size: [u32; 2],
     opts: Still,
-    progress: &'a dyn layerlens_gcode::Progress,
-    cancel: &'a layerlens_gcode::Cancel,
+    progress: &'a dyn layerlens_toolpath::Progress,
+    cancel: &'a layerlens_toolpath::Cancel,
     /// A look's camera roll and aim (P6); `None` frames as the camera says.
     framing: Option<crate::look::Framing>,
 }
@@ -903,7 +903,7 @@ pub fn still(
     size: [u32; 2],
     opts: Still,
 ) -> Result<Image, Error> {
-    still_with_progress(device, queue, scene, camera, light, size, opts, &(), &layerlens_gcode::Cancel::new())
+    still_with_progress(device, queue, scene, camera, light, size, opts, &(), &layerlens_toolpath::Cancel::new())
 }
 
 /// [`still`] with progress ("RENDERING IMAGE", 0–1, after every batch of samples) and cancellation, checked between
@@ -917,8 +917,8 @@ pub fn still_with_progress(
     light: &Light,
     size: [u32; 2],
     opts: Still,
-    progress: &dyn layerlens_gcode::Progress,
-    cancel: &layerlens_gcode::Cancel,
+    progress: &dyn layerlens_toolpath::Progress,
+    cancel: &layerlens_toolpath::Cancel,
 ) -> Result<Image, Error> {
     let req = StillRequest { device, queue, scene, camera, light, size, opts, progress, cancel, framing: None };
     match render_tiles(&req, false)? {
@@ -940,8 +940,8 @@ pub fn still_developed(
     size: [u32; 2],
     opts: Still,
     develop: &crate::look::Develop,
-    progress: &dyn layerlens_gcode::Progress,
-    cancel: &layerlens_gcode::Cancel,
+    progress: &dyn layerlens_toolpath::Progress,
+    cancel: &layerlens_toolpath::Cancel,
 ) -> Result<Image, Error> {
     let framing = develop.framing(size);
     let identity = develop.is_identity();

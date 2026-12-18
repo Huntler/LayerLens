@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use layerlens_gcode::{Cancel, Feature, Layer, Progress, Toolpaths};
+use layerlens_toolpath::{Cancel, Feature, Layer, Progress, Toolpaths};
 use rayon::prelude::*;
 
 use crate::{BOTTOM, BRICK_CORE, BuildOptions, Error, Resolution, SEAM, SHELL, Stats, TOP, Volume, WALL, attr};
@@ -289,7 +289,7 @@ struct Scratch<'a> {
 }
 
 /// Draws one stadium footprint into the layer scratch: edge distance, 4 × 4 coverage, covering segment.
-fn draw_segment(sc: &mut Scratch<'_>, g: &Grid, k: u32, s: &layerlens_gcode::Segment, foot: f32) {
+fn draw_segment(sc: &mut Scratch<'_>, g: &Grid, k: u32, s: &layerlens_toolpath::Segment, foot: f32) {
     let r = g.r;
     let rect = sc.rect;
     // Cells fully inside or outside skip the sub-samples.
