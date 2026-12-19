@@ -15,7 +15,7 @@ pub const USAGE: &str = "\
 layerlens [FILE] [--scenes DIR]      open the GUI (optionally with a .gcode, .gcode.3mf or .lens file)
 
 layerlens render <in.gcode|in.gcode.3mf|in.lens> --out shot.png
-    [--size 2048x2048] [--samples 512] [--no-denoise]
+    [--size 2048x2048] [--samples 512] [--no-denoise] [--no-adaptive]
     [--setting studio|book|bed|<scene id>] [--scenes DIR] [--camera YAW,PITCH,ZOOM[,PANX,PANY]] [--light AZ,EL]
     [--resolution draft|standard|hero|<mm>] [--rotate DEG] [--max-layer N] [--hide wipe-tower,skirt,support]
     [--filament T0=#RRGGBB:TD[:matte|basic|silk|translucent]] ...
@@ -40,7 +40,7 @@ pub struct Args {
     pub flags: Vec<(String, Option<String>)>,
 }
 
-const SWITCHES: &[&str] = &["--no-denoise", "--backlit", "--no-reflections", "--json", "--advanced", "--no-dof", "--saving"];
+const SWITCHES: &[&str] = &["--no-denoise", "--no-adaptive", "--backlit", "--no-reflections", "--json", "--advanced", "--no-dof", "--saving"];
 
 impl Args {
     pub fn parse(a: &[String]) -> Args {
@@ -315,6 +315,7 @@ pub fn render(a: &[String]) -> i32 {
     };
     let samples = args.get("--samples").and_then(|s| s.parse().ok()).or(scene_file.output.samples).unwrap_or(512).clamp(1, 65536);
     let denoise = !args.has("--no-denoise") && scene_file.output.denoise.unwrap_or(true);
+    let adaptive = !args.has("--no-adaptive") && scene_file.output.adaptive.unwrap_or(true);
     let develop = match develop_options(&args, &scene_file) {
         Ok(d) => d,
         Err(e) => {
@@ -334,7 +335,7 @@ pub fn render(a: &[String]) -> i32 {
         develop.strength * 100.0
     );
     let t = std::time::Instant::now();
-    let opts = render::Still { samples, denoise };
+    let opts = render::Still { samples, denoise, adaptive };
     let image = match render::still_developed(&device, &queue, &scene, &camera, &light, size, opts, &develop, &(), &gcode::Cancel::new()) {
         Ok(i) => i,
         Err(e) => {

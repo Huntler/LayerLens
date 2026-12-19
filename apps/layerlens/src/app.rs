@@ -104,6 +104,8 @@ pub struct App {
     pub output: OutputSize,
     pub samples: u32,
     pub denoise: bool,
+    /// Adaptive sampling: 8 × 8 tiles whose luminance has converged stop tracing (PERFORMANCE.md item 4).
+    pub adaptive: bool,
     png_meta: bool,
     /// Stop the viewport's path tracing at PREVIEW_FAST_SPP samples (for quick testing).
     preview_fast: bool,
@@ -206,6 +208,7 @@ impl App {
             output: OutputSize::S2048,
             samples: 512,
             denoise: true,
+            adaptive: true,
             png_meta: true,
             preview_fast: false,
             adv: [false; 6],
@@ -338,6 +341,9 @@ impl App {
             }
             if let Some(d) = s.output.denoise {
                 self.denoise = d;
+            }
+            if let Some(a) = s.output.adaptive {
+                self.adaptive = a;
             }
             if let Some((id, strength)) = s.look() {
                 match self.looks.get(&id) {
@@ -514,7 +520,7 @@ impl App {
         }
         let (device, queue, scene) = (self.rs.device.clone(), self.rs.queue.clone(), doc.scene.clone());
         let (camera, light, size) = (self.camera, self.light, self.output_size());
-        let opts = render::Still { samples: self.samples, denoise: self.denoise };
+        let opts = render::Still { samples: self.samples, denoise: self.denoise, adaptive: self.adaptive };
         let develop = self.develop();
         let meta = self.png_meta;
         let r = self.repaint.clone();
@@ -572,6 +578,7 @@ impl App {
             output: size,
             samples: self.samples,
             denoise: self.denoise,
+            adaptive: self.adaptive,
             look: &self.look,
             look_strength: self.look_strength,
         }))
@@ -1404,7 +1411,7 @@ impl App {
     }
 
     fn sec_output(&mut self, ui: &mut Ui) {
-        let tuned = self.samples != 512 || !self.denoise || !self.png_meta || self.look_strength < 1.0 || self.preview_fast;
+        let tuned = self.samples != 512 || !self.denoise || !self.adaptive || !self.png_meta || self.look_strength < 1.0 || self.preview_fast;
         let open = self.section_head(ui, 5, "OUTPUT", tuned);
         let sel = match self.output {
             OutputSize::S1080 => 0,
@@ -1436,6 +1443,9 @@ impl App {
                 self.samples = sp as u32;
             }
             theme::toggle(ui, "DENOISE", &mut self.denoise);
+            theme::toggle(ui, "ADAPTIVE", &mut self.adaptive).on_hover_text(
+                "Stop tracing 8 × 8 tiles whose luminance has converged: the same quality for less time at high sample counts. Off traces every tile to the full count.",
+            );
             theme::toggle(ui, "PNG METADATA", &mut self.png_meta);
             theme::toggle(ui, "FAST PREVIEW (16 SPP)", &mut self.preview_fast).on_hover_text(
                 "Stop the viewport's path tracing at 16 samples: noisier, but settles fast for testing. Saved images keep their own sample count.",

@@ -151,6 +151,8 @@ pub struct LensOutput {
     pub samples: Option<u32>,
     /// Denoise.
     pub denoise: Option<bool>,
+    /// Adaptive sampling: converged tiles stop tracing (PERFORMANCE.md item 4).
+    pub adaptive: Option<bool>,
     /// Post-processing look: a file name in `looks/` ("clean", "phone", or your own).
     pub look: Option<String>,
     /// Look strength, 0–1.
@@ -448,6 +450,7 @@ impl LensScene {
                 height: Some(state.output[1]),
                 samples: Some(state.samples),
                 denoise: Some(state.denoise),
+                adaptive: Some(state.adaptive),
                 look: Some(state.look.to_string()),
                 look_strength: Some(state.look_strength),
             },
@@ -481,6 +484,8 @@ pub struct CaptureState<'a> {
     pub samples: u32,
     /// Denoise.
     pub denoise: bool,
+    /// Adaptive sampling.
+    pub adaptive: bool,
     /// Look id.
     pub look: &'a str,
     /// Look strength, 0–1.
