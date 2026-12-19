@@ -13,6 +13,7 @@ use layerlens_render::{self as render, Camera, Catalog, ColorBy, Light, Looks, S
 use layerlens_voxel::{self as voxel, Resolution, Volume};
 
 use crate::jobs::Job;
+use crate::sim::{self, Sim};
 use crate::theme::{self, Icon, Type, m, tok};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -97,6 +98,8 @@ pub struct App {
     pub setting: Setting,
     pub view: View,
     pub resolution: Resolution,
+    /// The print simulation: switch and config.
+    pub sim: Sim,
     custom_r: f32,
     /// The print's rotation about the vertical axis in degrees (−180…180), counter-clockwise seen from above.
     pub rotation_z: f32,
@@ -202,6 +205,7 @@ impl App {
             setting: Setting::studio(),
             view: View::default(),
             resolution: Resolution::Standard,
+            sim: Sim::default(),
             custom_r: 0.2,
             rotation_z: 0.0,
             filaments: Vec::new(),
@@ -258,10 +262,12 @@ impl App {
         let library = self.library.clone();
         let resolution = self.resolution;
         let catalog = self.catalog.clone();
+        let sim = self.sim.active();
         self.current_path = Some(path.clone());
         let fil_d = if self.adv[0] && (self.fil_diameter - 1.75).abs() > 1e-3 { Some(self.fil_diameter) } else { None };
         let work = move |progress: &dyn gcode::Progress, cancel: &gcode::Cancel| -> Result<Loaded, String> {
-            let opts = gcode::Options { filament_diameter_override: fil_d, ..Default::default() };
+            // The motion log is always read, so the simulation can be switched on without opening the file again.
+            let opts = gcode::Options { filament_diameter_override: fil_d, motion_log: true, ..Default::default() };
             let l = crate::load::load(&path, plate, &opts, progress, cancel).map_err(|e| e.to_string())?;
             let mut filaments = l.paths.header_filaments(&library);
             let mut setting = catalog.auto(l.paths.model_bounds.size()[2]).map(Setting::new).unwrap_or_default();
@@ -281,8 +287,10 @@ impl App {
             let bopts = voxel::BuildOptions { core_depth_mm: 3.0 * max_td, ..Default::default() };
             let volume = voxel::build_with(&paths, res, &render::budget(&device), &bopts, progress, cancel).map_err(|e| e.to_string())?;
             let volume = Arc::new(volume);
+            let print = sim.map(|c| sim::print(&base_paths, &c, rotation_z, progress, cancel)).transpose()?;
             progress.report("UPLOADING", 0.0);
-            let scene = Scene::from_arc(&device, &queue, volume.clone(), &filaments, setting.clone());
+            let target = sim::Target { device: &device, queue: &queue, filaments: &filaments, setting: setting.clone() };
+            let scene = target.scene(volume.clone(), print.as_ref(), cancel)?;
             let is_lens = l.scene.is_some();
             Ok(Loaded {
                 name: l.source_name,
@@ -395,6 +403,7 @@ impl App {
         self.set_model_rotation(self.rotation_z + delta_deg);
     }
 
+    /// Builds the shown print again with the current resolution, rotation and simulation.
     fn rebuild_volume(&mut self) {
         let Some(doc) = &self.doc else { return };
         if let Some(j) = &self.rebuild {
@@ -408,22 +417,34 @@ impl App {
         let filaments = self.filaments.clone();
         let setting = self.setting.clone();
         let view = self.view;
+        let sim = self.sim.active();
+        // A changed simulation alone leaves the volume as it is.
+        let same = doc.rotation_z == rotation_z && doc.volume.resolution == res;
+        let kept = same.then(|| (doc.paths.clone(), doc.volume.clone()));
+        let label = if same { "SIMULATING" } else { "VOXELISING" };
         let work = move |progress: &dyn gcode::Progress, cancel: &gcode::Cancel| {
-            let paths = if rotation_z == 0.0 { base_paths } else { Arc::new(base_paths.rotated_z(rotation_z.to_radians())) };
-            let max_td = filaments.iter().map(|f| f.td_mm).fold(0.5f32, f32::max);
-            let bopts = voxel::BuildOptions { core_depth_mm: 3.0 * max_td, ..Default::default() };
-            let v = voxel::build_with(&paths, res, &render::budget(&device), &bopts, progress, cancel).map_err(|e| e.to_string())?;
-            let v = Arc::new(v);
-            let scene = Scene::from_arc(&device, &queue, v.clone(), &filaments, setting);
+            let print = sim.map(|c| sim::print(&base_paths, &c, rotation_z, progress, cancel)).transpose()?;
+            let (paths, v) = match kept {
+                Some(kept) => kept,
+                None => {
+                    let paths = if rotation_z == 0.0 { base_paths } else { Arc::new(base_paths.rotated_z(rotation_z.to_radians())) };
+                    let max_td = filaments.iter().map(|f| f.td_mm).fold(0.5f32, f32::max);
+                    let bopts = voxel::BuildOptions { core_depth_mm: 3.0 * max_td, ..Default::default() };
+                    let v = voxel::build_with(&paths, res, &render::budget(&device), &bopts, progress, cancel).map_err(|e| e.to_string())?;
+                    (paths, Arc::new(v))
+                }
+            };
+            let target = sim::Target { device: &device, queue: &queue, filaments: &filaments, setting };
+            let scene = target.scene(v.clone(), print.as_ref(), cancel)?;
             scene.set_view(view);
             Ok((paths, rotation_z, v, scene))
         };
-        self.status = (StatusKind::Work, "VOXELISING".into(), String::new());
+        self.status = (StatusKind::Work, label.into(), String::new());
         if self.headless {
-            self.rebuild = Some(Job::run_now("VOXELISING", work));
+            self.rebuild = Some(Job::run_now(label, work));
         } else {
             let r = self.repaint.clone();
-            self.rebuild = Some(Job::spawn("VOXELISING", move || r(), work));
+            self.rebuild = Some(Job::spawn(label, move || r(), work));
         }
     }
 
@@ -453,7 +474,7 @@ impl App {
                     }
                 }
                 Err(e) if e == "cancelled" => {}
-                Err(e) => self.error("ERROR", format!("Couldn't build the volume: {e}.")),
+                Err(e) => self.error("ERROR", format!("Couldn't build the print: {e}.")),
             }
         }
         if let Some(r) = self.export.as_ref().and_then(|j| j.take()) {
@@ -643,6 +664,7 @@ impl App {
         }
         self.last_scene_check = std::time::Instant::now();
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        self.reload_sim();
         let (changed_looks, look_errors) = self.looks.reload_changed();
         if let Some(e) = look_errors.first() {
             self.error("LOOK ERROR", format!("{e}. Keeping the last version that loaded."));
@@ -661,6 +683,23 @@ impl App {
             self.push_setting();
             if self.doc.as_ref().is_some_and(|d| d.scene.setting_error().is_none()) {
                 self.status = (StatusKind::Ready, "SCENE RELOADED".into(), self.setting.id().to_string());
+            }
+        }
+    }
+
+    /// Hot reload of the simulation config: a changed file rebuilds the print.
+    fn reload_sim(&mut self) {
+        match self.sim.reload_changed() {
+            None => {}
+            Some(Err(e)) => self.error("SIM ERROR", format!("{e}. Keeping the last config that loaded.")),
+            Some(Ok(warnings)) => {
+                for w in &warnings {
+                    log::warn!("simulation config: {w}");
+                }
+                self.status = (StatusKind::Ready, "SIM RELOADED".into(), warnings.join(" "));
+                if self.sim.on {
+                    self.rebuild_volume();
+                }
             }
         }
     }
@@ -1213,6 +1252,13 @@ impl App {
             );
         } else {
             theme::readout(ui, "VOXEL", &format!("{:.2} MM", self.resolution.voxel_size(nozzle)), tok::INK);
+        }
+        let hint = "Show the print as the simulation lays it down. --sim CONFIG.json sets the config; saving the file updates the print.";
+        if theme::toggle(ui, "SIMULATION", &mut self.sim.on).on_hover_text(hint).changed() {
+            self.rebuild_volume();
+        }
+        if let Some(name) = self.sim.file.as_deref().and_then(|f| f.file_name()) {
+            theme::readout(ui, "CONFIG", &name.to_string_lossy(), tok::INK);
         }
         theme::param_row(ui, "ROTATE Z", &format!("{:+.0}°", self.rotation_z), self.rotation_z != 0.0);
         let resp = theme::slider(ui, "rot_z", &mut self.rotation_z, -180.0..=180.0, 0.0, 1.0);

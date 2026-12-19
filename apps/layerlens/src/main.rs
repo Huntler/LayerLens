@@ -8,6 +8,7 @@ mod lens;
 mod load;
 mod scenes;
 mod screenshot;
+mod sim;
 mod theme;
 
 use std::path::PathBuf;
@@ -31,18 +32,34 @@ fn main() {
             0
         }
         _ => {
-            // `layerlens [FILE] [--scenes DIR]…`
+            // `layerlens [FILE] [--scenes DIR]… [--sim CONFIG] [--no-sim]`
             let mut file = None;
             let mut scenes = Vec::new();
+            let mut sim_file = None;
+            let mut no_sim = false;
             let mut it = args.iter();
             while let Some(a) = it.next() {
                 if a == "--scenes" {
                     scenes.extend(it.next().map(PathBuf::from));
+                } else if a == "--sim" {
+                    sim_file = it.next();
+                    if sim_file.is_none() {
+                        eprintln!("--sim needs a config file.");
+                        std::process::exit(cli::EXIT_INPUT);
+                    }
+                } else if a == "--no-sim" {
+                    no_sim = true;
                 } else if !a.starts_with("--") {
                     file = Some(PathBuf::from(a));
                 }
             }
-            gui(file, scenes)
+            match sim::Sim::from_flags(sim_file.map(String::as_str), no_sim) {
+                Ok(sim) => gui(file, scenes, sim),
+                Err(e) => {
+                    eprintln!("Bad --sim: {e}.");
+                    cli::EXIT_INPUT
+                }
+            }
         }
     };
     std::process::exit(code);
@@ -69,7 +86,7 @@ impl eframe::App for GuiApp {
     }
 }
 
-fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>) -> i32 {
+fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>, sim: sim::Sim) -> i32 {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("LayerLens")
         .with_inner_size([1440.0, 900.0])
@@ -94,6 +111,7 @@ fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>) -> i32 {
         Box::new(move |cc| {
             let rs = cc.wgpu_render_state.clone().ok_or("the wgpu renderer is not available")?;
             let mut app = app::App::with_scenes(&cc.egui_ctx, rs, false, &scene_dirs);
+            app.sim = sim;
             if let Some(f) = file {
                 app.open(f, None);
             }

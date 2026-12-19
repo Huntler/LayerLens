@@ -12,13 +12,15 @@ use layerlens_render::{self as render, Camera, Light, Setting};
 use layerlens_voxel::{self as voxel, Resolution};
 
 pub const USAGE: &str = "\
-layerlens [FILE] [--scenes DIR]      open the GUI (optionally with a .gcode, .gcode.3mf or .lens file)
+layerlens [FILE] [--scenes DIR] [--sim CONFIG.json] [--no-sim]
+    open the GUI (optionally with a .gcode, .gcode.3mf or .lens file)
 
 layerlens render <in.gcode|in.gcode.3mf|in.lens> --out shot.png
     [--size 2048x2048] [--samples 512] [--no-denoise] [--no-adaptive]
     [--setting studio|book|bed|<scene id>] [--scenes DIR] [--camera YAW,PITCH,ZOOM[,PANX,PANY]] [--light AZ,EL]
     [--resolution draft|standard|hero|<mm>] [--rotate DEG] [--max-layer N] [--hide wipe-tower,skirt,support]
     [--filament T0=#RRGGBB:TD[:matte|basic|silk|translucent]] ...
+    [--sim CONFIG.json] [--no-sim]
     [--plate N] [--backlit] [--no-reflections] [--imperfections PERCENT] [--json]
     [--lens none|23mm|27mm|35mm] [--aperture MM] [--focus-shift MM] [--no-dof]
     [--look clean|phone|<look id>] [--look-strength PERCENT] [--seed N] [--looks DIR]
@@ -26,6 +28,7 @@ layerlens scenes [--json] [--scenes DIR]   list scenes and compile each (validat
 layerlens looks [--json] [--looks DIR]     list post-processing looks (validates look files)
 layerlens info <file> [--json]       layers, tools, colours, features, bounds, memory estimate
 layerlens screenshot [file] --out ui.png [--size WxH] [--page view|filaments] [--advanced] [--scale S] [--saving]
+    [--sim CONFIG.json] [--no-sim]
 
 Exit codes: 0 success, 1 bad input, 2 GPU unavailable, 3 out of budget at Draft.";
 
@@ -40,7 +43,8 @@ pub struct Args {
     pub flags: Vec<(String, Option<String>)>,
 }
 
-const SWITCHES: &[&str] = &["--no-denoise", "--no-adaptive", "--backlit", "--no-reflections", "--json", "--advanced", "--no-dof", "--saving"];
+const SWITCHES: &[&str] =
+    &["--no-denoise", "--no-adaptive", "--backlit", "--no-reflections", "--json", "--advanced", "--no-dof", "--saving", "--no-sim"];
 
 impl Args {
     pub fn parse(a: &[String]) -> Args {
@@ -133,6 +137,34 @@ fn parse_filament(spec: &str, base: &mut Vec<optics::Filament>) -> Result<(), St
     Ok(())
 }
 
+/// The simulation from `--sim CONFIG.json` and `--no-sim`; an error is printed and gives the exit code.
+fn sim_flags(args: &Args) -> Result<crate::sim::Sim, i32> {
+    let file = args.get("--sim");
+    if file.is_none() && args.has("--sim") {
+        eprintln!("--sim needs a config file.");
+        return Err(EXIT_INPUT);
+    }
+    crate::sim::Sim::from_flags(file, args.has("--no-sim")).map_err(|e| {
+        eprintln!("Bad --sim: {e}.");
+        EXIT_INPUT
+    })
+}
+
+/// Reads the print, with the motion log when it is to be simulated. An error is printed and gives the exit code.
+fn open(input: &std::path::Path, plate: Option<u32>, args: &Args, cancel: &gcode::Cancel) -> Result<(crate::load::Loaded, crate::sim::Sim), i32> {
+    let sim = sim_flags(args)?;
+    let opts = gcode::Options { motion_log: sim.active().is_some(), ..Default::default() };
+    let loaded = crate::load::load(input, plate, &opts, &progress, cancel).map_err(|e| fail(&format!("open {}", input.display()), &e.to_string()))?;
+    eprintln!();
+    Ok((loaded, sim))
+}
+
+/// Reports what could not be done; bad input is the cause.
+fn fail(what: &str, why: &str) -> i32 {
+    eprintln!("\nCouldn't {what}: {why}.");
+    EXIT_INPUT
+}
+
 pub fn render(a: &[String]) -> i32 {
     let args = Args::parse(a);
     let Some(input) = args.positional.first().map(PathBuf::from) else {
@@ -145,14 +177,10 @@ pub fn render(a: &[String]) -> i32 {
     };
     let plate = args.get("--plate").and_then(|s| s.parse().ok());
     let cancel = gcode::Cancel::new();
-    let mut loaded = match crate::load::load(&input, plate, &gcode::Options::default(), &progress, &cancel) {
+    let (mut loaded, sim) = match open(&input, plate, &args, &cancel) {
         Ok(l) => l,
-        Err(e) => {
-            eprintln!("\nCouldn't open {}: {e}.", input.display());
-            return EXIT_INPUT;
-        }
+        Err(code) => return code,
     };
-    eprintln!();
     let lib = Library::builtin();
     let mut filaments = loaded.paths.header_filaments(&lib);
     let scene_file = loaded.scene.clone().unwrap_or_default();
@@ -166,6 +194,11 @@ pub fn render(a: &[String]) -> i32 {
             }
         },
         None => scene_file.rotation_z_deg(),
+    };
+    // Before the rotation: the simulation works in the machine's axes.
+    let print = match sim.active().map(|c| crate::sim::print(&loaded.paths, &c, rotation_z, &progress, &cancel)).transpose() {
+        Ok(p) => p,
+        Err(e) => return fail("simulate the print", &e),
     };
     loaded.paths.rotate_z(rotation_z.to_radians());
     for spec in args.all("--filament") {
@@ -238,25 +271,10 @@ pub fn render(a: &[String]) -> i32 {
         },
         None => scene_file.resolution().unwrap_or(Resolution::Standard),
     };
-    let mut view = scene_file.view();
-    if loaded.scene.is_none() {
-        view.set_hidden(Feature::WipeTower, true);
-        view.set_hidden(Feature::SkirtBrim, true);
-    }
-    if let Some(h) = args.get("--hide") {
-        for name in h.split(',') {
-            match lens::parse_feature(name) {
-                Some(f) => view.set_hidden(f, true),
-                None => {
-                    eprintln!("Unknown feature {name:?} in --hide.");
-                    return EXIT_INPUT;
-                }
-            }
-        }
-    }
-    if let Some(n) = args.get("--max-layer").and_then(|s| s.parse::<u32>().ok()) {
-        view.max_layer = Some(n);
-    }
+    let view = match view_options(&args, &scene_file, loaded.scene.is_some()) {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
     let (device, queue) = match render::headless_device() {
         Ok(d) => d,
         Err(e) => {
@@ -283,7 +301,11 @@ pub fn render(a: &[String]) -> i32 {
     }
     // Shared, not copied: the volume can be hundreds of MB.
     let volume = std::sync::Arc::new(volume);
-    let scene = render::Scene::from_arc(&device, &queue, volume.clone(), &filaments, setting.clone());
+    let target = crate::sim::Target { device: &device, queue: &queue, filaments: &filaments, setting: setting.clone() };
+    let scene = match target.scene(volume.clone(), print.as_ref(), &cancel) {
+        Ok(s) => s,
+        Err(e) => return fail("build the scene", &e),
+    };
     scene.set_view(view);
     let mut camera = scene_file.camera(Camera::hero(&scene));
     if let Some(c) = args.get("--camera") {
@@ -364,6 +386,30 @@ pub fn render(a: &[String]) -> i32 {
         eprintln!("SAVED {} in {:.1} s", out.display(), secs);
     }
     EXIT_OK
+}
+
+/// What is shown: the scene file's view, else without wipe tower and skirt, then `--hide` and `--max-layer`.
+fn view_options(args: &Args, scene_file: &lens::LensScene, from_scene: bool) -> Result<render::View, i32> {
+    let mut view = scene_file.view();
+    if !from_scene {
+        view.set_hidden(Feature::WipeTower, true);
+        view.set_hidden(Feature::SkirtBrim, true);
+    }
+    if let Some(h) = args.get("--hide") {
+        for name in h.split(',') {
+            match lens::parse_feature(name) {
+                Some(f) => view.set_hidden(f, true),
+                None => {
+                    eprintln!("Unknown feature {name:?} in --hide.");
+                    return Err(EXIT_INPUT);
+                }
+            }
+        }
+    }
+    if let Some(n) = args.get("--max-layer").and_then(|s| s.parse::<u32>().ok()) {
+        view.max_layer = Some(n);
+    }
+    Ok(view)
 }
 
 /// The on/off switches `--backlit`, `--no-reflections`, `--no-dof`, and `--imperfections PERCENT` (a bad value
@@ -654,7 +700,12 @@ pub fn screenshot(a: &[String]) -> i32 {
     };
     let scale: f32 = args.get("--scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
     let file = args.positional.first().map(PathBuf::from);
-    match crate::screenshot::take(file, &out, size, page, args.has("--advanced"), scale, args.has("--saving")) {
+    let sim = match sim_flags(&args) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let shot = crate::screenshot::Shot { size, page, advanced: args.has("--advanced"), scale, saving: args.has("--saving"), sim };
+    match crate::screenshot::take(file, &out, shot) {
         Ok(()) => {
             eprintln!("SAVED {}", out.display());
             EXIT_OK

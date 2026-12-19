@@ -8,6 +8,7 @@ use egui_wgpu::wgpu;
 
 use crate::app::{App, Page};
 use crate::cli::{EXIT_GPU, EXIT_INPUT};
+use crate::sim::Sim;
 
 fn gpu() -> Result<egui_wgpu::RenderState, String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
@@ -29,10 +30,24 @@ fn gpu() -> Result<egui_wgpu::RenderState, String> {
     })
 }
 
-pub fn take(file: Option<PathBuf>, out: &Path, size: [u32; 2], page: Page, advanced: bool, scale: f32, saving: bool) -> Result<(), (i32, String)> {
+/// What to take a screenshot of.
+pub struct Shot {
+    pub size: [u32; 2],
+    pub page: Page,
+    /// All sections unfolded.
+    pub advanced: bool,
+    pub scale: f32,
+    /// While an export runs.
+    pub saving: bool,
+    pub sim: Sim,
+}
+
+pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, String)> {
+    let Shot { size, page, advanced, scale, saving, sim } = shot;
     let rs = gpu().map_err(|e| (EXIT_GPU, format!("No usable GPU: {e}.")))?;
     let ctx = egui::Context::default();
     let mut app = App::with_scenes(&ctx, rs.clone(), true, &[]);
+    app.sim = sim;
     if let Some(f) = file {
         if !f.exists() {
             return Err((EXIT_INPUT, format!("Couldn't open {}: no such file.", f.display())));
