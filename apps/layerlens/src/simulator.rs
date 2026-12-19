@@ -26,6 +26,7 @@ const GROUPS: &[(&str, &[Row])] = &[
             ("effects.layer_lines", "Layers out of line"),
             ("effects.top_surface", "Uneven solid tops"),
             ("effects.sagging", "Droop on overhangs"),
+            ("effects.collapse", "Unheld plastic droops or falls"),
             ("effects.stringing", "Threads left across travels"),
             ("effects.warping", "Corners curling off the bed"),
             ("effects.gloss", "Slow and hot turns shiny"),
