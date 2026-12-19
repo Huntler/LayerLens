@@ -1,2 +1,4 @@
 target/
 .DS_Store
+# Development renders, kept locally
+/improvement_*.png
