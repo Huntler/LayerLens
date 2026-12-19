@@ -35,6 +35,9 @@ GUI: drag orbits, Shift-drag moves the light, right/middle-drag pans, scroll zoo
 focuses. ⌘/Ctrl+O open, ⌘/Ctrl+S save scene (`.lens`), ⌘/Ctrl+⇧+S save as, ⌘/Ctrl+E save image, `1`…`9`
 scene, `[` `]` layers (LAYERS tab), Home hero camera.
 
+The SIMULATOR tab (top right) holds the settings of the print simulation. Changes are saved to the JSON file given with
+`--sim`, or to `simulation.json` in the config folder, and the print follows when a slider is released.
+
 ## Scenes
 
 The environments (studio, book on a pillow, print bed, workbench) are folders: a `scene.toml`

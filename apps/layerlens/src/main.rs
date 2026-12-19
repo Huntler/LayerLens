@@ -9,6 +9,7 @@ mod load;
 mod scenes;
 mod screenshot;
 mod sim;
+mod simulator;
 mod theme;
 
 use std::path::PathBuf;
@@ -53,7 +54,11 @@ fn main() {
                     file = Some(PathBuf::from(a));
                 }
             }
-            match sim::Sim::from_flags(sim_file.map(String::as_str), no_sim) {
+            let sim = match (sim_file, app::simulation_path()) {
+                (None, Some(own)) => Ok(sim::Sim::from_app_file(own)),
+                _ => sim::Sim::from_flags(sim_file.map(String::as_str), no_sim),
+            };
+            match sim {
                 Ok(sim) => gui(file, scenes, sim),
                 Err(e) => {
                     eprintln!("Bad --sim: {e}.");

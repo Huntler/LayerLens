@@ -10,10 +10,12 @@ use layerlens_gcode::{self as gcode, HeaderFilaments};
 use layerlens_gcode::{Feature, Toolpaths};
 use layerlens_optics::{self as optics, Filament, Library, Surface};
 use layerlens_render::{self as render, Camera, Catalog, ColorBy, Light, Looks, Scene, Setting, SettingDef, View};
+use layerlens_simulate::config::SimConfig;
 use layerlens_voxel::{self as voxel, Resolution, Volume};
 
 use crate::jobs::Job;
 use crate::sim::{self, Sim};
+use crate::simulator;
 use crate::theme::{self, Icon, Type, m, tok};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -23,9 +25,10 @@ pub enum Page {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Tab {
+pub enum Tab {
     View,
     Layers,
+    Simulator,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -78,6 +81,8 @@ pub struct Loaded {
     lens_path: Option<PathBuf>,
     setting: Setting,
     resolution: Resolution,
+    /// The simulation the scene was built with.
+    sim: Option<SimConfig>,
 }
 
 /// A rebuilt volume: the rotated toolpaths, their rotation in degrees, the volume and its scene.
@@ -87,7 +92,7 @@ pub struct App {
     rs: egui_wgpu::RenderState,
     sv: SceneView,
     pub page: Page,
-    tab: Tab,
+    pub tab: Tab,
     pub doc: Option<Doc>,
     load: Option<Job<Loaded>>,
     rebuild: Option<Job<Rebuilt>>,
@@ -100,6 +105,8 @@ pub struct App {
     pub resolution: Resolution,
     /// The print simulation: switch and config.
     pub sim: Sim,
+    /// The number being typed in the simulator panel.
+    sim_edit: Option<simulator::Edit>,
     custom_r: f32,
     /// The print's rotation about the vertical axis in degrees (−180…180), counter-clockwise seen from above.
     pub rotation_z: f32,
@@ -163,6 +170,11 @@ pub fn library_path() -> Option<PathBuf> {
     directories::ProjectDirs::from("de", "layerlens", "LayerLens").map(|d| d.config_dir().join("filaments.toml"))
 }
 
+/// The simulation config the SIMULATOR tab edits when `--sim` names no other.
+pub fn simulation_path() -> Option<PathBuf> {
+    library_path().map(|p| p.with_file_name("simulation.json"))
+}
+
 impl App {
     /// Like [`App::new`], with extra scene folders (`--scenes DIR`) on top of the default search path.
     pub fn with_scenes(ctx: &egui::Context, rs: egui_wgpu::RenderState, headless: bool, scene_dirs: &[PathBuf]) -> App {
@@ -206,6 +218,7 @@ impl App {
             view: View::default(),
             resolution: Resolution::Standard,
             sim: Sim::default(),
+            sim_edit: None,
             custom_r: 0.2,
             rotation_z: 0.0,
             filaments: Vec::new(),
@@ -287,7 +300,7 @@ impl App {
             let bopts = voxel::BuildOptions { core_depth_mm: 3.0 * max_td, ..Default::default() };
             let volume = voxel::build_with(&paths, res, &render::budget(&device), &bopts, progress, cancel).map_err(|e| e.to_string())?;
             let volume = Arc::new(volume);
-            let print = sim.map(|c| sim::print(&base_paths, &c, rotation_z, progress, cancel)).transpose()?;
+            let print = sim.as_ref().map(|c| sim::print(&base_paths, c, rotation_z, progress, cancel)).transpose()?;
             progress.report("UPLOADING", 0.0);
             let target = sim::Target { device: &device, queue: &queue, filaments: &filaments, setting: setting.clone() };
             let scene = target.scene(volume.clone(), print.as_ref(), cancel)?;
@@ -307,6 +320,7 @@ impl App {
                 lens_path: if is_lens { Some(path.clone()) } else { None },
                 setting,
                 resolution: res,
+                sim,
             })
         };
         self.status = (StatusKind::Work, "OPENING".into(), String::new());
@@ -386,6 +400,9 @@ impl App {
             lens_path: l.lens_path,
         });
         self.sv.restart();
+        if l.sim != self.sim.active() {
+            self.rebuild_volume(); // the simulation was changed while the file loaded
+        }
     }
 
     /// Rotates the loaded print about the vertical (z) axis to `deg` degrees (absolute, counter-clockwise seen
@@ -704,6 +721,14 @@ impl App {
         }
     }
 
+    /// Saves the changed simulation config and shows the print with it.
+    fn sim_changed(&mut self, was_on: bool) {
+        self.sim.save();
+        if was_on || self.sim.is_on() {
+            self.rebuild_volume();
+        }
+    }
+
     fn set_scene(&mut self, def: std::sync::Arc<SettingDef>) {
         if self.setting.id() != def.id {
             self.setting = self.setting.with_def(def);
@@ -730,6 +755,13 @@ impl App {
         self.poll_jobs();
         self.reload_scenes(ui.ctx());
         self.input(ui.ctx());
+        // A number box that went away with its tab can't report that it lost the focus.
+        if self.sim_edit.is_some()
+            && !ui.ctx().egui_wants_keyboard_input()
+            && simulator::finish_edit(ui.ctx(), &mut self.sim.config, &mut self.sim_edit)
+        {
+            self.sim_changed(false);
+        }
         let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false));
         egui::Panel::top("header")
             .exact_size(m::HEADER_H)
@@ -1253,8 +1285,10 @@ impl App {
         } else {
             theme::readout(ui, "VOXEL", &format!("{:.2} MM", self.resolution.voxel_size(nozzle)), tok::INK);
         }
-        let hint = "Show the print as the simulation lays it down. --sim CONFIG.json sets the config; saving the file updates the print.";
-        if theme::toggle(ui, "SIMULATION", &mut self.sim.on).on_hover_text(hint).changed() {
+        let hint = "Show the print as the simulation lays it down. The SIMULATOR tab changes its settings.";
+        let mut sim_on = self.sim.is_on();
+        if theme::toggle(ui, "SIMULATION", &mut sim_on).on_hover_text(hint).changed() {
+            self.sim.switch(sim_on);
             self.rebuild_volume();
         }
         if let Some(name) = self.sim.file.as_deref().and_then(|f| f.file_name()) {
@@ -1509,9 +1543,10 @@ impl App {
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
         theme::eyebrow(&mut c, "07", "RENDER");
         let mut rc = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        let tsel = if self.tab == Tab::View { 0 } else { 1 };
-        if let Some(i) = theme::cells(&mut rc, &["VIEW", "LAYERS"], Some(tsel), false) {
-            self.tab = if i == 0 { Tab::View } else { Tab::Layers };
+        let tabs = [Tab::View, Tab::Layers, Tab::Simulator];
+        let tsel = tabs.iter().position(|t| *t == self.tab);
+        if let Some(i) = theme::cells(&mut rc, &["VIEW", "LAYERS", "SIMULATOR"], tsel, false) {
+            self.tab = tabs[i];
         }
         rc.add_space(12.0);
         // Scenes: cells for up to four, a dropdown beyond that (§14.4).
@@ -1537,8 +1572,12 @@ impl App {
         let ppp = ui.ctx().pixels_per_point();
         self.viewport_px = [(vrect.width() * ppp) as u32, (vrect.height() * ppp) as u32];
         ui.painter().rect_filled(vrect, 0.0, tok::SUNKEN);
-        let layers_w = if self.tab == Tab::Layers && self.doc.is_some() { 46.0 } else { 0.0 };
-        let img_rect = Rect::from_min_max(vrect.min, Pos2::new(vrect.max.x - layers_w, vrect.max.y));
+        let side_w = match self.tab {
+            Tab::Layers if self.doc.is_some() => 46.0,
+            Tab::Simulator => simulator::WIDTH,
+            _ => 0.0,
+        };
+        let img_rect = Rect::from_min_max(vrect.min, Pos2::new(vrect.max.x - side_w, vrect.max.y));
         if let Some(doc) = &self.doc {
             let scene = doc.scene.clone();
             self.sv.max_samples = self.preview_samples();
@@ -1558,7 +1597,7 @@ impl App {
                     theme::label(ui, &format!("LAYER {} · {} · {}", h.layer + 1, h.feature.label(), fname.to_uppercase()), Type::Hud, tok::INK);
                 });
             }
-            if layers_w > 0.0 {
+            if self.tab == Tab::Layers {
                 let _ = &scene;
                 self.layer_rail(ui, Rect::from_min_max(Pos2::new(img_rect.max.x, vrect.min.y), vrect.max));
             }
@@ -1575,7 +1614,13 @@ impl App {
                 self.camera = Camera::hero_for(&self.setting.def);
             }
         } else {
-            self.empty_state(ui, vrect);
+            self.empty_state(ui, img_rect);
+        }
+        if self.tab == Tab::Simulator {
+            let was_on = self.sim.is_on();
+            if simulator::panel(ui, Rect::from_min_max(Pos2::new(img_rect.max.x, vrect.min.y), vrect.max), &mut self.sim, &mut self.sim_edit) {
+                self.sim_changed(was_on);
+            }
         }
         // Hint line.
         let hint = "DRAG ORBITS · SHIFT-DRAG MOVES THE LIGHT · RIGHT-DRAG PANS · SCROLL ZOOMS · ALT-CLICK FOCUSES · DOUBLE-CLICK RESETS";

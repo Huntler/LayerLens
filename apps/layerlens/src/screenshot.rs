@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use egui_wgpu::wgpu;
 
-use crate::app::{App, Page};
+use crate::app::{App, Page, Tab};
 use crate::cli::{EXIT_GPU, EXIT_INPUT};
 use crate::sim::Sim;
 
@@ -34,6 +34,7 @@ fn gpu() -> Result<egui_wgpu::RenderState, String> {
 pub struct Shot {
     pub size: [u32; 2],
     pub page: Page,
+    pub tab: Tab,
     /// All sections unfolded.
     pub advanced: bool,
     pub scale: f32,
@@ -43,7 +44,7 @@ pub struct Shot {
 }
 
 pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, String)> {
-    let Shot { size, page, advanced, scale, saving, sim } = shot;
+    let Shot { size, page, tab, advanced, scale, saving, sim } = shot;
     let rs = gpu().map_err(|e| (EXIT_GPU, format!("No usable GPU: {e}.")))?;
     let ctx = egui::Context::default();
     let mut app = App::with_scenes(&ctx, rs.clone(), true, &[]);
@@ -55,6 +56,7 @@ pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, S
         app.open(f, None);
     }
     app.page = page;
+    app.tab = tab;
 
     if advanced {
         app.adv = [true; 6];

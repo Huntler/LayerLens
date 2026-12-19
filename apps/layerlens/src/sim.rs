@@ -19,7 +19,11 @@ pub struct Sim {
     pub config: SimConfig,
     /// The config file (`--sim`), watched for changes.
     pub file: Option<PathBuf>,
+    /// What is wrong with the file, if anything.
+    pub problem: Option<String>,
     modified: Option<SystemTime>,
+    /// The file on disk could not be read, so it must not be overwritten.
+    unreadable: bool,
 }
 
 impl Sim {
@@ -27,7 +31,7 @@ impl Sim {
     pub fn from_file(file: &Path) -> Result<(Sim, Vec<String>), String> {
         let modified = modified(file);
         let (config, warnings) = read(file)?;
-        Ok((Sim { on: true, config, file: Some(file.to_path_buf()), modified }, warnings))
+        Ok((Sim { on: true, config, file: Some(file.to_path_buf()), modified, ..Default::default() }, warnings))
     }
 
     /// From `--sim FILE` and `--no-sim`, which wins. Repairs are printed to stderr.
@@ -41,6 +45,28 @@ impl Sim {
         Ok(sim)
     }
 
+    /// Switched off, with the app's own config file, which the first change creates. A bad file is reported in
+    /// [`Sim::problem`].
+    pub fn from_app_file(file: PathBuf) -> Sim {
+        let mut sim = Sim { file: Some(file), ..Default::default() };
+        let _ = sim.reload_changed(); // not there yet: the defaults
+        sim
+    }
+
+    /// Writes the config to its file. A failure is kept in [`Sim::problem`].
+    pub fn save(&mut self) {
+        let Some(file) = self.file.clone() else { return };
+        // The next `reload_changed` reads what someone else wrote.
+        if self.unreadable || modified(&file) != self.modified {
+            self.problem.get_or_insert_with(|| format!("{} changed on disk; nothing was saved.", file.display()));
+            return;
+        }
+        let dir = file.parent().map_or(Ok(()), std::fs::create_dir_all);
+        self.problem =
+            dir.and_then(|()| std::fs::write(&file, self.config.to_json() + "\n")).err().map(|e| format!("Couldn't save the config: {e}."));
+        self.modified = modified(&file);
+    }
+
     /// Reads the file again if it changed on disk: `None` when it did not. A bad file keeps the last good config.
     pub fn reload_changed(&mut self) -> Option<Result<Vec<String>, String>> {
         let file = self.file.as_deref()?;
@@ -49,15 +75,29 @@ impl Sim {
             return None;
         }
         self.modified = now;
-        Some(read(file).map(|(config, warnings)| {
+        let result = read(file);
+        self.unreadable = result.is_err();
+        self.problem = result.as_ref().err().map(|e| format!("{e}. Changes are not saved until the file is fixed."));
+        Some(result.map(|(config, warnings)| {
             self.config = config;
             warnings
         }))
     }
 
+    /// Whether the print is shown simulated: the switch and the config's own `enabled`.
+    pub fn is_on(&self) -> bool {
+        self.on && self.config.enabled
+    }
+
+    /// Turns the simulation on or off.
+    pub fn switch(&mut self, on: bool) {
+        self.on = on;
+        self.config.enabled |= on;
+    }
+
     /// The config to build with, or `None` for the plain voxel print.
     pub fn active(&self) -> Option<SimConfig> {
-        (self.on && self.config.enabled).then(|| self.config.clone())
+        self.is_on().then(|| self.config.clone())
     }
 }
 
@@ -132,6 +172,23 @@ mod tests {
         sim.modified = None;
         assert!(sim.reload_changed().expect("changed").is_err());
         assert_eq!(sim.config.effects.ghosting, 3.0);
+        // The broken file is the user's to fix: it is not overwritten.
+        sim.save();
+        assert!(sim.problem.is_some());
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "{");
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_saved_config_reads_back_and_is_not_a_change() {
+        let path = std::env::temp_dir().join(format!("layerlens-sim-{}-save", std::process::id())).join("simulation.json");
+        let mut sim = Sim::from_app_file(path.clone());
+        assert!(!sim.on && sim.problem.is_none() && !path.exists());
+        sim.config.effects.ghosting = 0.3;
+        sim.save();
+        assert_eq!(sim.problem, None);
+        assert!(sim.reload_changed().is_none());
+        assert_eq!(Sim::from_app_file(path.clone()).config, sim.config);
+        let _ = std::fs::remove_dir_all(path.parent().expect("folder"));
     }
 }
