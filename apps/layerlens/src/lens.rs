@@ -1,6 +1,9 @@
 //! `.lens` scene files: a readable header line `LAYERLENS SCENE 1`, TOML, a NUL byte, then the G-code (or
 //! `.gcode.3mf`) bytes as is. Unknown keys are ignored; out-of-range values are clamped, never rejected.
 
+use layerlens_simulate::config::SimConfig;
+
+use crate::sim::Sim;
 use serde::{Deserialize, Serialize};
 
 use layerlens_gcode::Feature;
@@ -159,6 +162,16 @@ pub struct LensOutput {
     pub look_strength: Option<f32>,
 }
 
+/// `[simulation]`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LensSimulation {
+    /// Whether the print is shown simulated.
+    pub on: Option<bool>,
+    /// The simulation config as JSON, as in a `--sim` file.
+    pub config: Option<String>,
+}
+
 /// The TOML part of a scene file.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -181,6 +194,26 @@ pub struct LensScene {
     pub light: LensLight,
     /// Output image.
     pub output: LensOutput,
+    /// Print simulation.
+    pub simulation: LensSimulation,
+}
+
+impl LensScene {
+    /// The simulation the scene was saved with, or `None` for a scene from before there was one. It belongs to the
+    /// scene: no config file stands behind it.
+    pub fn simulation(&self) -> Option<Sim> {
+        let on = self.simulation.on?;
+        let mut sim = Sim::default();
+        sim.on = on;
+        match SimConfig::from_json(self.simulation.config.as_deref().unwrap_or("{}")) {
+            Ok((config, warnings)) => {
+                warnings.iter().for_each(|w| log::warn!("simulation config of the scene: {w}"));
+                sim.config = config;
+            }
+            Err(e) => sim.problem = Some(format!("The scene's simulation config: {e}. Showing the defaults.")),
+        }
+        Some(sim)
+    }
 }
 
 /// Whether bytes are a scene file.
@@ -454,6 +487,7 @@ impl LensScene {
                 look: Some(state.look.to_string()),
                 look_strength: Some(state.look_strength),
             },
+            simulation: LensSimulation { on: Some(state.sim.is_on()), config: Some(state.sim.config.to_json()) },
         }
     }
 }
@@ -490,6 +524,8 @@ pub struct CaptureState<'a> {
     pub look: &'a str,
     /// Look strength, 0–1.
     pub look_strength: f32,
+    /// The simulation.
+    pub sim: &'a Sim,
 }
 
 /// An angle in degrees mapped to −180…180.
@@ -528,6 +564,19 @@ mod tests {
         assert_eq!(r.rotation_z_deg(), 90.0);
         assert_eq!(normalize_deg(-270.0), 90.0);
         assert_eq!(normalize_deg(-180.0), 180.0);
+    }
+
+    #[test]
+    fn the_simulation_is_kept() {
+        let mut sim = Sim::default();
+        sim.switch(true);
+        sim.config.effects.ghosting = 2.5;
+        let simulation = LensSimulation { on: Some(sim.is_on()), config: Some(sim.config.to_json()) };
+        let bytes = write(&LensScene { simulation, ..Default::default() }, b"G1 X1\n").expect("write");
+        let back = read(&bytes).expect("read").0.simulation().expect("a simulation");
+        assert!(back.is_on() && back.file.is_none());
+        assert_eq!(back.config, sim.config);
+        assert!(LensScene::default().simulation().is_none());
     }
 
     #[test]

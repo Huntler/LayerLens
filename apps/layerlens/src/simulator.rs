@@ -15,42 +15,56 @@ const PAD: f32 = 16.0;
 /// A setting's path in the config and a few words about it; none where the title says it all.
 type Row = (&'static str, &'static str);
 
-/// What the simulation uses today.
-const RINGING: &[Row] = &[
-    ("effects.ghosting", "Ripples after sharp corners"),
-    ("printer.input_shaper.type", "Vibration filter of the firmware"),
-    ("printer.input_shaper.mistuning", "Tuning error adds ripples"),
-    ("printer.x.frequency_hz", "Lower: wider ripples"),
-    ("printer.x.damping", "Higher stops ripples sooner"),
-    ("printer.y.frequency_hz", "Lower: wider ripples"),
-    ("printer.y.damping", "Higher stops ripples sooner"),
-    ("printer.acceleration", ""),
-    ("printer.corner_velocity", "Speed in corners"),
-];
-
-/// What the config holds for stages that `layerlens-simulate` does not have yet. Move a row up when its stage lands.
-const NOT_YET: &[Row] = &[
-    ("effects.flow", "Too much or little plastic"),
-    ("effects.layer_lines", ""),
-    ("effects.top_surface", "Gaps and ripples on top"),
-    ("effects.seams", "Scars where loops start"),
-    ("effects.sagging", "Droop on overhangs"),
-    ("effects.stringing", "Threads left across travels"),
-    ("effects.warping", "Corners curling off the bed"),
-    ("effects.gloss", ""),
-    ("printer.kinematics", "How the toolhead moves"),
-    ("printer.bed_mass_g", ""),
-    ("printer.bed_adhesion", "Grip of the first layer"),
-    ("printer.ambient_c", ""),
-    ("printer.chamber_c", "Empty: as the room"),
-    ("printer.pressure_advance_error_s", "Bulges or thins corners"),
-    ("printer.feeder_eccentricity", "Wobble of the drive gear"),
-    ("printer.feeder_circumference_mm", "Spacing of flow ripples"),
-    ("printer.filament_drift", "Uneven filament thickness"),
-    ("printer.z_wobble_mm", "Banding on tall walls"),
-    ("printer.z_pitch_mm", "Height per screw turn"),
-    ("printer.z_repeatability_mm", "Layer height error"),
-    ("seed", "Changes the random details"),
+/// The settings by what they change.
+const GROUPS: &[(&str, &[Row])] = &[
+    (
+        "EFFECTS",
+        &[
+            ("effects.ghosting", "Ripples after sharp corners"),
+            ("effects.flow", "Too much or little plastic"),
+            ("effects.seams", "Scars where loops start"),
+            ("effects.layer_lines", "Layers out of line"),
+            ("effects.top_surface", "Uneven solid tops"),
+            ("effects.sagging", "Droop on overhangs"),
+            ("effects.stringing", "Threads left across travels"),
+            ("effects.warping", "Corners curling off the bed"),
+            ("effects.gloss", "Slow and hot turns shiny"),
+            ("seed", "Changes the random details"),
+        ],
+    ),
+    (
+        "MOTION",
+        &[
+            ("printer.input_shaper.type", "Vibration filter of the firmware"),
+            ("printer.input_shaper.mistuning", "Tuning error adds ripples"),
+            ("printer.x.frequency_hz", "Lower: wider ripples"),
+            ("printer.x.damping", "Higher stops ripples sooner"),
+            ("printer.y.frequency_hz", "Lower: wider ripples"),
+            ("printer.y.damping", "Higher stops ripples sooner"),
+            ("printer.acceleration", ""),
+            ("printer.corner_velocity", "Speed in corners"),
+            ("printer.kinematics", "How the toolhead moves"),
+            ("printer.bed_mass_g", "Heavy prints slow light beds"),
+        ],
+    ),
+    (
+        "EXTRUSION",
+        &[
+            ("printer.pressure_advance_error_s", "Thin starts, thick corners"),
+            ("printer.feeder_eccentricity", "Wobble of the drive gear"),
+            ("printer.feeder_circumference_mm", "Spacing of flow ripples"),
+            ("printer.filament_drift", "Uneven filament thickness"),
+        ],
+    ),
+    (
+        "LAYERS",
+        &[
+            ("printer.z_wobble_mm", "Banding on tall walls"),
+            ("printer.z_pitch_mm", "Height per screw turn"),
+            ("printer.z_repeatability_mm", "Layer height error"),
+        ],
+    ),
+    ("HEAT", &[("printer.ambient_c", ""), ("printer.chamber_c", "Empty: as the room"), ("printer.bed_adhesion", "Grip of the first layer")]),
 ];
 
 /// A number being typed; it counts when the box loses the focus.
@@ -70,8 +84,9 @@ pub fn panel(ui: &mut Ui, rect: Rect, sim: &mut Sim, edit: &mut Option<Edit>) ->
             ui.set_width(WIDTH - 2.0 * PAD);
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
             done |= head(ui, sim);
-            done |= rows(ui, "RINGING", RINGING, sim, edit);
-            done |= rows(ui, "NO EFFECT YET", NOT_YET, sim, edit);
+            for (title, group) in GROUPS {
+                done |= rows(ui, title, group, sim, edit);
+            }
             ui.add_space(24.0);
         });
     });
@@ -241,14 +256,14 @@ mod tests {
 
     #[test]
     fn every_setting_has_one_row_with_a_short_note() {
-        let mut rows: Vec<&str> = RINGING.iter().chain(NOT_YET).map(|r| r.0).collect();
+        let mut rows: Vec<&str> = GROUPS.iter().flat_map(|g| g.1).map(|r| r.0).collect();
         let numbers = SimConfig::parameters().iter().map(|p| p.path);
         let mut all: Vec<&str> = numbers.chain(SimConfig::choices().iter().map(|c| c.path)).collect();
         all.retain(|p| !["version", "enabled"].contains(p)); // the version is fixed, and `enabled` is the switch
         rows.sort_unstable();
         all.sort_unstable();
         assert_eq!(rows, all);
-        for (path, note) in RINGING.iter().chain(NOT_YET) {
+        for (path, note) in GROUPS.iter().flat_map(|g| g.1) {
             assert!(note.split_whitespace().count() <= 5, "{path}: {note}");
         }
     }

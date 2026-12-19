@@ -83,6 +83,8 @@ pub struct Loaded {
     resolution: Resolution,
     /// The simulation the scene was built with.
     sim: Option<SimConfig>,
+    /// The simulation a `.lens` scene asks for.
+    lens_sim: Option<Sim>,
 }
 
 /// A rebuilt volume: the rotated toolpaths, their rotation in degrees, the volume and its scene.
@@ -276,6 +278,8 @@ impl App {
         let resolution = self.resolution;
         let catalog = self.catalog.clone();
         let sim = self.sim.active();
+        // Opening the same file again (another plate, say) keeps what was changed since, and `--sim` goes first.
+        let keep_sim = rotation_z.is_some() || self.sim.asked;
         self.current_path = Some(path.clone());
         let fil_d = if self.adv[0] && (self.fil_diameter - 1.75).abs() > 1e-3 { Some(self.fil_diameter) } else { None };
         let work = move |progress: &dyn gcode::Progress, cancel: &gcode::Cancel| -> Result<Loaded, String> {
@@ -294,6 +298,8 @@ impl App {
                 res = s.resolution().unwrap_or(res);
             }
             let rotation_z = lens::normalize_deg(rotation_z.or(l.scene.as_ref().map(|s| s.rotation_z_deg())).unwrap_or(0.0));
+            let lens_sim = if keep_sim { None } else { l.scene.as_ref().and_then(LensScene::simulation) };
+            let sim = lens_sim.as_ref().map_or(sim, Sim::active);
             let base_paths = Arc::new(l.paths);
             let paths = if rotation_z == 0.0 { base_paths.clone() } else { Arc::new(base_paths.rotated_z(rotation_z.to_radians())) };
             let max_td = filaments.iter().map(|f| f.td_mm).fold(0.5f32, f32::max);
@@ -321,6 +327,7 @@ impl App {
                 setting,
                 resolution: res,
                 sim,
+                lens_sim,
             })
         };
         self.status = (StatusKind::Work, "OPENING".into(), String::new());
@@ -400,6 +407,10 @@ impl App {
             lens_path: l.lens_path,
         });
         self.sv.restart();
+        if let Some(sim) = l.lens_sim {
+            self.sim = sim;
+            self.sim_edit = None;
+        }
         if l.sim != self.sim.active() {
             self.rebuild_volume(); // the simulation was changed while the file loaded
         }
@@ -617,6 +628,7 @@ impl App {
             samples: self.samples,
             denoise: self.denoise,
             adaptive: self.adaptive,
+            sim: &self.sim,
             look: &self.look,
             look_strength: self.look_strength,
         }))

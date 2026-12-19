@@ -152,10 +152,17 @@ fn sim_flags(args: &Args) -> Result<crate::sim::Sim, i32> {
 
 /// Reads the print, with the motion log when it is to be simulated. An error is printed and gives the exit code.
 fn open(input: &std::path::Path, plate: Option<u32>, args: &Args, cancel: &gcode::Cancel) -> Result<(crate::load::Loaded, crate::sim::Sim), i32> {
-    let sim = sim_flags(args)?;
-    let opts = gcode::Options { motion_log: sim.active().is_some(), ..Default::default() };
+    let mut sim = sim_flags(args)?;
+    let opts = gcode::Options { motion_log: !args.has("--no-sim"), ..Default::default() };
     let loaded = crate::load::load(input, plate, &opts, &progress, cancel).map_err(|e| fail(&format!("open {}", input.display()), &e.to_string()))?;
     eprintln!();
+    // Without flags the scene file decides.
+    if !sim.asked
+        && !args.has("--no-sim")
+        && let Some(of_scene) = loaded.scene.as_ref().and_then(lens::LensScene::simulation)
+    {
+        sim = of_scene;
+    }
     Ok((loaded, sim))
 }
 

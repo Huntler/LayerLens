@@ -21,6 +21,8 @@ pub struct Sim {
     pub file: Option<PathBuf>,
     /// What is wrong with the file, if anything.
     pub problem: Option<String>,
+    /// Asked for with `--sim`: a `.lens` scene does not replace it.
+    pub asked: bool,
     modified: Option<SystemTime>,
     /// The file on disk could not be read, so it must not be overwritten.
     unreadable: bool,
@@ -31,7 +33,7 @@ impl Sim {
     pub fn from_file(file: &Path) -> Result<(Sim, Vec<String>), String> {
         let modified = modified(file);
         let (config, warnings) = read(file)?;
-        Ok((Sim { on: true, config, file: Some(file.to_path_buf()), modified, ..Default::default() }, warnings))
+        Ok((Sim { on: true, config, file: Some(file.to_path_buf()), asked: true, modified, ..Default::default() }, warnings))
     }
 
     /// From `--sim FILE` and `--no-sim`, which wins. Repairs are printed to stderr.
