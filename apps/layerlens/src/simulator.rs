@@ -65,7 +65,15 @@ const GROUPS: &[(&str, &[Row])] = &[
             ("printer.z_repeatability_mm", "Layer height error"),
         ],
     ),
-    ("HEAT", &[("printer.ambient_c", ""), ("printer.chamber_c", "Empty: as the room"), ("printer.bed_adhesion", "Grip of the first layer")]),
+    (
+        "HEAT",
+        &[
+            ("printer.nozzle_c", "Empty: as the file"),
+            ("printer.ambient_c", ""),
+            ("printer.chamber_c", "Empty: file, else room"),
+            ("printer.bed_adhesion", "Grip of the first layer"),
+        ],
+    ),
 ];
 
 /// A number being typed; it counts when the box loses the focus.
@@ -213,6 +221,7 @@ fn shown(config: &SimConfig, path: &str) -> String {
 fn unset(config: &mut SimConfig, path: &str) {
     match path {
         "printer.chamber_c" => config.printer.chamber_c = None,
+        "printer.nozzle_c" => config.printer.nozzle_c = None,
         "printer.acceleration" => config.printer.acceleration = None,
         "printer.corner_velocity" => config.printer.corner_velocity = None,
         _ => {}
@@ -287,6 +296,9 @@ mod tests {
         assert!(typed(&mut c, "printer.acceleration", "8000"));
         assert!(typed(&mut c, "printer.acceleration", ""));
         assert_eq!(c.printer.acceleration, None);
+        assert!(typed(&mut c, "printer.nozzle_c", "240"));
+        assert!(typed(&mut c, "printer.nozzle_c", ""));
+        assert_eq!(c.printer.nozzle_c, None);
         assert!(typed(&mut c, "seed", "16777217"));
         assert_eq!(c.seed, 16_777_217);
     }

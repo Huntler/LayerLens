@@ -47,10 +47,11 @@ impl Sim {
         Ok(sim)
     }
 
-    /// Switched off, with the app's own config file, which the first change creates. A bad file is reported in
-    /// [`Sim::problem`].
+    /// With the app's own config file, which the first change creates and whose `enabled` remembers the switch: off
+    /// without a file. A bad file is reported in [`Sim::problem`].
     pub fn from_app_file(file: PathBuf) -> Sim {
-        let mut sim = Sim { file: Some(file), ..Default::default() };
+        let mut sim = Sim { on: true, file: Some(file), ..Default::default() };
+        sim.config.enabled = false;
         let _ = sim.reload_changed(); // not there yet: the defaults
         sim
     }
@@ -91,10 +92,10 @@ impl Sim {
         self.on && self.config.enabled
     }
 
-    /// Turns the simulation on or off.
+    /// Turns the simulation on or off, also in the config, so that the file remembers it.
     pub fn switch(&mut self, on: bool) {
         self.on = on;
-        self.config.enabled |= on;
+        self.config.enabled = on;
     }
 
     /// The config to build with, or `None` for the plain voxel print.
@@ -185,12 +186,18 @@ mod tests {
     fn a_saved_config_reads_back_and_is_not_a_change() {
         let path = std::env::temp_dir().join(format!("layerlens-sim-{}-save", std::process::id())).join("simulation.json");
         let mut sim = Sim::from_app_file(path.clone());
-        assert!(!sim.on && sim.problem.is_none() && !path.exists());
+        assert!(!sim.is_on() && sim.problem.is_none() && !path.exists());
         sim.config.effects.ghosting = 0.3;
         sim.save();
         assert_eq!(sim.problem, None);
         assert!(sim.reload_changed().is_none());
-        assert_eq!(Sim::from_app_file(path.clone()).config, sim.config);
+        let again = Sim::from_app_file(path.clone());
+        assert!(again.config == sim.config && !again.is_on(), "a changed setting alone turns nothing on");
+        for on in [true, false] {
+            sim.switch(on);
+            sim.save();
+            assert_eq!(Sim::from_app_file(path.clone()).is_on(), on);
+        }
         let _ = std::fs::remove_dir_all(path.parent().expect("folder"));
     }
 }

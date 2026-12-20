@@ -1301,7 +1301,7 @@ impl App {
         let mut sim_on = self.sim.is_on();
         if theme::toggle(ui, "SIMULATION", &mut sim_on).on_hover_text(hint).changed() {
             self.sim.switch(sim_on);
-            self.rebuild_volume();
+            self.sim_changed(true);
         }
         if let Some(name) = self.sim.file.as_deref().and_then(|f| f.file_name()) {
             theme::readout(ui, "CONFIG", &name.to_string_lossy(), tok::INK);

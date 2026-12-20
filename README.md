@@ -36,7 +36,7 @@ focuses. ⌘/Ctrl+O open, ⌘/Ctrl+S save scene (`.lens`), ⌘/Ctrl+⇧+S save a
 scene, `[` `]` layers (LAYERS tab), Home hero camera.
 
 The SIMULATOR tab (top right) holds the settings of the print simulation. Changes are saved to the JSON file given with
-`--sim`, or to `simulation.json` in the config folder, and the print follows when a slider is released.
+`--sim`, or to `simulation.json` in the config folder, and the print follows when a slider is released. The file also remembers whether the simulation is on.
 
 ## Scenes
 
