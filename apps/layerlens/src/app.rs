@@ -23,14 +23,14 @@ use crate::theme::{self, Icon, Type, m, tok};
 pub enum Page {
     View,
     Filaments,
+    Camera,
+    Simulation,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
     View,
     Layers,
-    Simulator,
-    Calibrate,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -111,7 +111,9 @@ pub struct App {
     pub sim: Sim,
     /// The number being typed in the simulator panel.
     sim_edit: Option<simulator::Edit>,
-    /// The steps of the CALIBRATE tab.
+    /// The SIMULATION page shows the calibration instead of the print.
+    pub calibrating: bool,
+    /// The steps of the CALIBRATE wizard.
     pub wizard: Wizard,
     custom_r: f32,
     /// The print's rotation about the vertical axis in degrees (−180…180), counter-clockwise seen from above.
@@ -125,7 +127,7 @@ pub struct App {
     png_meta: bool,
     /// Stop the viewport's path tracing at PREVIEW_FAST_SPP samples (for quick testing).
     preview_fast: bool,
-    pub adv: [bool; 6],
+    pub adv: [bool; 7],
     library: Library,
     library_path: Option<PathBuf>,
     lib_sel: usize,
@@ -176,7 +178,7 @@ pub fn library_path() -> Option<PathBuf> {
     directories::ProjectDirs::from("de", "layerlens", "LayerLens").map(|d| d.config_dir().join("filaments.toml"))
 }
 
-/// The simulation config the SIMULATOR tab edits when `--sim` names no other.
+/// The simulation config the SIMULATION page edits when `--sim` names no other.
 pub fn simulation_path() -> Option<PathBuf> {
     library_path().map(|p| p.with_file_name("simulation.json"))
 }
@@ -225,6 +227,7 @@ impl App {
             resolution: Resolution::Standard,
             sim: Sim::default(),
             sim_edit: None,
+            calibrating: false,
             wizard: Wizard::default(),
             custom_r: 0.2,
             rotation_z: 0.0,
@@ -235,7 +238,7 @@ impl App {
             adaptive: true,
             png_meta: true,
             preview_fast: false,
-            adv: [false; 6],
+            adv: [false; 7],
             lib_hex: library.filaments.first().map(|f| f.hex()).unwrap_or_default(),
             library,
             library_path,
@@ -796,10 +799,12 @@ impl App {
             match self.page {
                 Page::View => self.left_view(ui),
                 Page::Filaments => self.left_library(ui),
+                Page::Camera => self.left_camera(ui),
+                Page::Simulation => self.left_simulation(ui),
             }
         });
         egui::CentralPanel::default().frame(Frame::NONE.fill(tok::BG)).show(ui, |ui| match self.page {
-            Page::View => self.main_view(ui),
+            Page::View | Page::Camera | Page::Simulation => self.main_view(ui),
             Page::Filaments => self.main_library(ui),
         });
         // Hairlines between header/left/footer.
@@ -911,11 +916,12 @@ impl App {
         theme::vrule(ui, x, rect.min.y, rect.max.y);
         x += 20.0;
         // Page cells.
-        let cells_rect = Rect::from_min_size(Pos2::new(x, cy - m::CONTROL_H * 0.5), Vec2::new(220.0, m::CONTROL_H));
+        let cells_rect = Rect::from_min_size(Pos2::new(x, cy - m::CONTROL_H * 0.5), Vec2::new(420.0, m::CONTROL_H));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cells_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        let sel = if self.page == Page::View { 0 } else { 1 };
-        if let Some(i) = theme::cells(&mut child, &["VIEW", "FILAMENTS"], Some(sel), false) {
-            self.page = if i == 0 { Page::View } else { Page::Filaments };
+        let pages = [Page::View, Page::Filaments, Page::Camera, Page::Simulation];
+        let sel = pages.iter().position(|p| *p == self.page);
+        if let Some(i) = theme::cells(&mut child, &["VIEW", "FILAMENTS", "CAMERA", "SIMULATION"], sel, false) {
+            self.page = pages[i];
         }
         x = child.min_rect().max.x + 20.0;
         theme::vrule(ui, x, rect.min.y, rect.max.y);
@@ -1046,11 +1052,11 @@ impl App {
 
     // ---------------------------------------------------------------- left column (view page)
 
-    fn section_head(&mut self, ui: &mut Ui, idx: usize, name: &str, tuned: bool) -> bool {
+    fn section_head(&mut self, ui: &mut Ui, idx: usize, num: &str, name: &str, tuned: bool) -> bool {
         ui.add_space(18.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 14.0), Sense::hover());
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-        theme::eyebrow(&mut c, &format!("{:02}", idx + 1), name);
+        theme::eyebrow(&mut c, num, name);
         let mut open = self.adv[idx];
         theme::advanced_switch(ui, Pos2::new(rect.max.x, rect.center().y), &mut open, tuned);
         self.adv[idx] = open;
@@ -1067,7 +1073,7 @@ impl App {
     }
 
     fn left_view(&mut self, ui: &mut Ui) {
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("left_view").auto_shrink([false, false]).show(ui, |ui| {
             Frame::NONE.inner_margin(egui::Margin::symmetric(m::MARGIN as i8, 0)).show(ui, |ui| {
                 ui.set_width(m::LEFT_W - 2.0 * m::MARGIN);
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
@@ -1076,6 +1082,17 @@ impl App {
                 self.sec_resolution(ui);
                 self.sec_visibility(ui);
                 self.sec_light(ui);
+                ui.add_space(24.0);
+            });
+        });
+    }
+
+    fn left_camera(&mut self, ui: &mut Ui) {
+        egui::ScrollArea::vertical().id_salt("left_camera").auto_shrink([false, false]).show(ui, |ui| {
+            Frame::NONE.inner_margin(egui::Margin::symmetric(m::MARGIN as i8, 0)).show(ui, |ui| {
+                ui.set_width(m::LEFT_W - 2.0 * m::MARGIN);
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                self.sec_lens(ui);
                 self.sec_output(ui);
                 ui.add_space(24.0);
             });
@@ -1084,7 +1101,7 @@ impl App {
 
     fn sec_file(&mut self, ui: &mut Ui) {
         let tuned = (self.fil_diameter - 1.75).abs() > 1e-3;
-        let open = self.section_head(ui, 0, "FILE", tuned);
+        let open = self.section_head(ui, 0, "01", "FILE", tuned);
         let Some(doc) = &self.doc else {
             theme::readout(ui, "FILE", "NONE", tok::MUTED);
             self.section_end(ui);
@@ -1158,7 +1175,7 @@ impl App {
     }
 
     fn sec_filaments(&mut self, ui: &mut Ui) {
-        let open = self.section_head(ui, 1, "FILAMENTS", false);
+        let open = self.section_head(ui, 1, "02", "FILAMENTS", false);
         if self.filaments.is_empty() {
             theme::readout(ui, "TOOLS", "NONE", tok::MUTED);
         }
@@ -1276,7 +1293,7 @@ impl App {
 
     fn sec_resolution(&mut self, ui: &mut Ui) {
         let tuned = matches!(self.resolution, Resolution::Custom(_));
-        let open = self.section_head(ui, 2, "RESOLUTION", tuned);
+        let open = self.section_head(ui, 2, "03", "RESOLUTION", tuned);
         let sel = match self.resolution {
             Resolution::Draft => Some(0),
             Resolution::Standard => Some(1),
@@ -1302,7 +1319,7 @@ impl App {
         } else {
             theme::readout(ui, "VOXEL", &format!("{:.2} MM", self.resolution.voxel_size(nozzle)), tok::INK);
         }
-        let hint = "Show the print as the simulation lays it down. The SIMULATOR tab changes its settings.";
+        let hint = "Show the print as the simulation lays it down. The SIMULATION page changes its settings.";
         let mut sim_on = self.sim.is_on();
         if theme::toggle(ui, "SIMULATION", &mut sim_on).on_hover_text(hint).changed() {
             self.sim.switch(sim_on);
@@ -1341,7 +1358,7 @@ impl App {
 
     fn sec_visibility(&mut self, ui: &mut Ui) {
         let tuned = self.view.color_by != ColorBy::Filament || self.view.cut_highlight;
-        let open = self.section_head(ui, 3, "VISIBILITY", tuned);
+        let open = self.section_head(ui, 3, "04", "VISIBILITY", tuned);
         let mut changed = false;
         if let Some(doc) = &self.doc {
             let n = doc.scene.layer_count();
@@ -1386,12 +1403,8 @@ impl App {
         let defaults = self.setting.defaults();
         let o = *self.setting.options();
         let d = *defaults.options();
-        let tuned = o.lens.vignette != d.lens.vignette
-            || (o.lens.vignette_strength - d.lens.vignette_strength).abs() > 1e-3
-            || o.backlit
-            || !o.reflections
-            || (o.imperfections - d.imperfections).abs() > 1e-3;
-        let open = self.section_head(ui, 4, "LIGHT & LENS", tuned);
+        let tuned = o.backlit || !o.reflections || (o.imperfections - d.imperfections).abs() > 1e-3;
+        let open = self.section_head(ui, 4, "05", "LIGHT", tuned);
         let dl = Light::default();
         theme::readout(
             ui,
@@ -1406,7 +1419,33 @@ impl App {
             if (self.light.elevation_deg - dl.elevation_deg).abs() > 0.5 { tok::ACCENT_INK } else { tok::INK },
         );
         theme::label(ui, "Shift-drag in the view to move the light.", Type::Body, tok::FAINT);
-        ui.add_space(6.0);
+        if open {
+            let s = self.setting.options_mut();
+            theme::hud(ui, "BED PLATE", tok::MUTED);
+            let sel = render::Plate::ALL.iter().position(|p| *p == s.plate);
+            let labels: Vec<&str> = render::Plate::ALL.iter().map(|p| p.label()).collect();
+            if let Some(i) = theme::cells(ui, &labels, sel, true) {
+                s.plate = render::Plate::ALL[i];
+            }
+            theme::toggle(ui, "BACKLIT", &mut s.backlit);
+            theme::toggle(ui, "REFLECTIONS", &mut s.reflections)
+                .on_hover_text("Shiny non-metals (mat, plastic, the print) reflect their surroundings, not only the light");
+            let mut pct = s.imperfections * 100.0;
+            theme::param_row(ui, "IMPERFECTIONS", &format!("{pct:.0}%"), (s.imperfections - d.imperfections).abs() > 1e-3);
+            theme::slider(ui, "imperfections", &mut pct, 0.0..=100.0, d.imperfections * 100.0, 5.0)
+                .on_hover_text("Banding, strings, support scars, layer colour shifts, dust, fingerprints, overhang bloom");
+            s.imperfections = pct / 100.0;
+        }
+        self.push_setting();
+        self.section_end(ui);
+    }
+
+    fn sec_lens(&mut self, ui: &mut Ui) {
+        let defaults = self.setting.defaults();
+        let o = *self.setting.options();
+        let d = *defaults.options();
+        let tuned = o.lens.vignette != d.lens.vignette || (o.lens.vignette_strength - d.lens.vignette_strength).abs() > 1e-3;
+        let open = self.section_head(ui, 5, "01", "LENS", tuned);
 
         // Lens model.
         theme::param_row(ui, "LENS", "", false);
@@ -1468,20 +1507,6 @@ impl App {
             theme::toggle(ui, "VIGNETTE", &mut s.lens.vignette);
             theme::param_row(ui, "VIGNETTE STRENGTH", &format!("{:.2}", s.lens.vignette_strength), (s.lens.vignette_strength - 1.0).abs() > 1e-3);
             theme::slider(ui, "vig", &mut s.lens.vignette_strength, 0.0..=2.0, 1.0, 0.05);
-            theme::hud(ui, "BED PLATE", tok::MUTED);
-            let sel = render::Plate::ALL.iter().position(|p| *p == s.plate);
-            let labels: Vec<&str> = render::Plate::ALL.iter().map(|p| p.label()).collect();
-            if let Some(i) = theme::cells(ui, &labels, sel, true) {
-                s.plate = render::Plate::ALL[i];
-            }
-            theme::toggle(ui, "BACKLIT", &mut s.backlit);
-            theme::toggle(ui, "REFLECTIONS", &mut s.reflections)
-                .on_hover_text("Shiny non-metals (mat, plastic, the print) reflect their surroundings, not only the light");
-            let mut pct = s.imperfections * 100.0;
-            theme::param_row(ui, "IMPERFECTIONS", &format!("{pct:.0}%"), (s.imperfections - d.imperfections).abs() > 1e-3);
-            theme::slider(ui, "imperfections", &mut pct, 0.0..=100.0, d.imperfections * 100.0, 5.0)
-                .on_hover_text("Banding, strings, support scars, layer colour shifts, dust, fingerprints, overhang bloom");
-            s.imperfections = pct / 100.0;
         }
         self.push_setting();
         self.section_end(ui);
@@ -1509,7 +1534,7 @@ impl App {
 
     fn sec_output(&mut self, ui: &mut Ui) {
         let tuned = self.samples != 512 || !self.denoise || !self.adaptive || !self.png_meta || self.look_strength < 1.0 || self.preview_fast;
-        let open = self.section_head(ui, 5, "OUTPUT", tuned);
+        let open = self.section_head(ui, 6, "02", "OUTPUT", tuned);
         let sel = match self.output {
             OutputSize::S1080 => 0,
             OutputSize::S2048 => 1,
@@ -1558,12 +1583,19 @@ impl App {
         // Eyebrow row.
         let row = Rect::from_min_size(full.min, Vec2::new(full.width(), m::CONTROL_H));
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        theme::eyebrow(&mut c, "07", "RENDER");
+        // The eyebrow number follows the last section of the left column.
+        let no = match self.page {
+            Page::Camera => "03",
+            Page::Simulation => "02",
+            _ => "06",
+        };
+        theme::eyebrow(&mut c, no, "RENDER");
         let mut rc = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        let tabs = [Tab::View, Tab::Layers, Tab::Simulator, Tab::Calibrate];
-        let tsel = tabs.iter().position(|t| *t == self.tab);
-        if let Some(i) = theme::cells(&mut rc, &["VIEW", "LAYERS", "SIMULATOR", "CALIBRATE"], tsel, false) {
+        let tabs = [Tab::View, Tab::Layers];
+        let tsel = if self.page == Page::Simulation && self.calibrating { None } else { tabs.iter().position(|t| *t == self.tab) };
+        if let Some(i) = theme::cells(&mut rc, &["VIEW", "LAYERS"], tsel, false) {
             self.tab = tabs[i];
+            self.calibrating = false;
         }
         rc.add_space(12.0);
         // Scenes: cells for up to four, a dropdown beyond that (§14.4).
@@ -1583,12 +1615,12 @@ impl App {
                 self.set_scene(defs[cur].clone());
             }
         }
-        if self.tab == Tab::Calibrate {
+        if self.page == Page::Simulation && self.calibrating {
             let rect = Rect::from_min_max(Pos2::new(full.min.x, row.max.y + 12.0), full.max);
             if calibrate::show(ui, rect, &mut self.wizard, &mut self.sim.config) {
                 self.sim.switch(true);
                 self.sim_changed(true);
-                self.tab = Tab::Simulator;
+                self.calibrating = false;
             }
             return;
         }
@@ -1600,7 +1632,6 @@ impl App {
         ui.painter().rect_filled(vrect, 0.0, tok::SUNKEN);
         let side_w = match self.tab {
             Tab::Layers if self.doc.is_some() => 46.0,
-            Tab::Simulator => simulator::WIDTH,
             _ => 0.0,
         };
         let img_rect = Rect::from_min_max(vrect.min, Pos2::new(vrect.max.x - side_w, vrect.max.y));
@@ -1641,12 +1672,6 @@ impl App {
             }
         } else {
             self.empty_state(ui, img_rect);
-        }
-        if self.tab == Tab::Simulator {
-            let was_on = self.sim.is_on();
-            if simulator::panel(ui, Rect::from_min_max(Pos2::new(img_rect.max.x, vrect.min.y), vrect.max), &mut self.sim, &mut self.sim_edit) {
-                self.sim_changed(was_on);
-            }
         }
         // Hint line.
         let hint = "DRAG ORBITS · SHIFT-DRAG MOVES THE LIGHT · RIGHT-DRAG PANS · SCROLL ZOOMS · ALT-CLICK FOCUSES · DOUBLE-CLICK RESETS";
@@ -1698,6 +1723,15 @@ impl App {
         }
         if let Some((stage, f)) = loading {
             theme::text_at(ui, Pos2::new(c.x, c.y + 84.0), Align2::CENTER_CENTER, &format!("{stage} {:.0}%", f * 100.0), Type::Hud, tok::ACCENT_INK);
+        }
+    }
+
+    // ---------------------------------------------------------------- simulation page
+
+    fn left_simulation(&mut self, ui: &mut Ui) {
+        let was_on = self.sim.is_on();
+        if simulator::panel(ui, ui.max_rect(), &mut self.sim, &mut self.sim_edit, &mut self.calibrating) {
+            self.sim_changed(was_on);
         }
     }
 

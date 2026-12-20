@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use egui_wgpu::wgpu;
 
-use crate::app::{App, Page, Tab};
+use crate::app::{App, Page};
 use crate::cli::{EXIT_GPU, EXIT_INPUT};
 use crate::sim::Sim;
 
@@ -34,8 +34,9 @@ fn gpu() -> Result<egui_wgpu::RenderState, String> {
 pub struct Shot {
     pub size: [u32; 2],
     pub page: Page,
-    pub tab: Tab,
-    /// The step of the CALIBRATE tab.
+    /// The SIMULATION page shows the calibration instead of the print.
+    pub calibrating: bool,
+    /// The step of the CALIBRATE wizard.
     pub step: usize,
     /// All sections unfolded.
     pub advanced: bool,
@@ -46,7 +47,7 @@ pub struct Shot {
 }
 
 pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, String)> {
-    let Shot { size, page, tab, step, advanced, scale, saving, sim } = shot;
+    let Shot { size, page, calibrating, step, advanced, scale, saving, sim } = shot;
     let rs = gpu().map_err(|e| (EXIT_GPU, format!("No usable GPU: {e}.")))?;
     let ctx = egui::Context::default();
     let mut app = App::with_scenes(&ctx, rs.clone(), true, &[]);
@@ -58,11 +59,11 @@ pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, S
         app.open(f, None);
     }
     app.page = page;
-    app.tab = tab;
+    app.calibrating = calibrating;
     app.wizard.go_to(step);
 
     if advanced {
-        app.adv = [true; 6];
+        app.adv = [true; 7];
     }
     let ppp = scale.max(0.5);
     let px = [((size[0] as f32) * ppp) as u32, ((size[1] as f32) * ppp) as u32];

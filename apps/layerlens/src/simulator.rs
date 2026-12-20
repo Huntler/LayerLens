@@ -1,4 +1,4 @@
-//! The SIMULATOR tab: a side panel with every setting of the simulation config.
+//! The SIMULATION page: the left panel with every setting of the simulation config.
 
 use egui::{Align2, Pos2, Rect, Response, Sense, Ui, Vec2};
 use layerlens_simulate::config::{Kinematics, ShaperType, SimConfig};
@@ -7,10 +7,7 @@ use layerlens_simulate::params::Parameter;
 use crate::sim::Sim;
 use crate::theme::{self, Type, m, tok};
 
-/// Width of the panel.
-pub const WIDTH: f32 = 320.0;
 const BOX_W: f32 = 84.0;
-const PAD: f32 = 16.0;
 
 /// A setting's path in the config and a few words about it; none where the title says it all.
 type Row = (&'static str, &'static str);
@@ -83,28 +80,30 @@ pub struct Edit {
 }
 
 /// Draws the panel. True when a change is complete (not in the middle of a drag) and the print must follow.
-pub fn panel(ui: &mut Ui, rect: Rect, sim: &mut Sim, edit: &mut Option<Edit>) -> bool {
+pub fn panel(ui: &mut Ui, rect: Rect, sim: &mut Sim, edit: &mut Option<Edit>, calibrating: &mut bool) -> bool {
     ui.painter().rect_filled(rect, 0.0, tok::BG);
     let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("simulator").max_rect(rect));
     ui.set_clip_rect(rect.intersect(ui.clip_rect()));
     let mut done = false;
     egui::ScrollArea::vertical().id_salt("simulator_scroll").auto_shrink([false, false]).show(&mut ui, |ui| {
-        egui::Frame::NONE.inner_margin(egui::Margin { left: PAD as i8, right: PAD as i8, ..Default::default() }).show(ui, |ui| {
-            ui.set_width(WIDTH - 2.0 * PAD);
+        egui::Frame::NONE.inner_margin(egui::Margin { left: m::MARGIN as i8, right: m::MARGIN as i8, ..Default::default() }).show(ui, |ui| {
+            ui.set_width(m::LEFT_W - 2.0 * m::MARGIN);
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
-            done |= head(ui, sim);
+            ui.add_space(18.0);
+            theme::eyebrow(ui, "01", "SIMULATION");
+            ui.add_space(12.0);
+            done |= head(ui, sim, calibrating);
             for (title, group) in GROUPS {
                 done |= rows(ui, title, group, sim, edit);
             }
             ui.add_space(24.0);
         });
     });
-    theme::vrule(&ui, rect.min.x, rect.min.y, rect.max.y);
     done
 }
 
-/// The switch, the config file and what is wrong with it.
-fn head(ui: &mut Ui, sim: &mut Sim) -> bool {
+/// The switch, the config file, what is wrong with it and the way into the calibration.
+fn head(ui: &mut Ui, sim: &mut Sim, calibrating: &mut bool) -> bool {
     let mut on = sim.is_on();
     let changed = theme::toggle(ui, "SIMULATION", &mut on).on_hover_text("Show the print as the simulation lays it down.").changed();
     if changed {
@@ -117,6 +116,12 @@ fn head(ui: &mut Ui, sim: &mut Sim) -> bool {
     if let Some(problem) = &sim.problem {
         ui.add(egui::Label::new(egui::RichText::new(problem).font(Type::Body.font()).color(tok::WARN)).wrap());
     }
+    let label = if *calibrating { "CLOSE CALIBRATION" } else { "CALIBRATE" };
+    let resp = theme::button(ui, label, !*calibrating, true, ui.available_width());
+    if resp.clicked() {
+        *calibrating = !*calibrating;
+    }
+    resp.on_hover_text("Match the simulation to a real test print, step by step");
     changed
 }
 
@@ -304,11 +309,11 @@ mod tests {
     }
 
     /// Runs one frame of the panel with `events`.
-    fn frame(ctx: &egui::Context, sim: &mut Sim, edit: &mut Option<Edit>, events: Vec<egui::Event>) -> bool {
-        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(WIDTH, 3000.0));
+    fn frame(ctx: &egui::Context, sim: &mut Sim, edit: &mut Option<Edit>, calibrating: &mut bool, events: Vec<egui::Event>) -> bool {
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(m::LEFT_W, 3000.0));
         let mut done = false;
         let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
-        ctx.run_ui(input, |ui| done |= panel(ui, rect, sim, edit)).drop_without_applying_deltas();
+        ctx.run_ui(input, |ui| done |= panel(ui, rect, sim, edit, calibrating)).drop_without_applying_deltas();
         done
     }
 
@@ -316,16 +321,16 @@ mod tests {
     fn a_drag_changes_the_config_at_once_but_is_complete_only_at_its_end() {
         let ctx = egui::Context::default();
         theme::install(&ctx);
-        let (mut sim, mut edit) = (Sim::default(), None);
+        let (mut sim, mut edit, mut calibrating) = (Sim::default(), None, false);
         let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         // Finds the first slider (ghosting) by dragging further and further down.
         for y in (60..200).step_by(6) {
             let (a, b) = (Pos2::new(60.0, y as f32), Pos2::new(250.0, y as f32));
-            frame(&ctx, &mut sim, &mut edit, vec![egui::Event::PointerMoved(a)]);
-            frame(&ctx, &mut sim, &mut edit, vec![button(a, true)]);
-            let during = frame(&ctx, &mut sim, &mut edit, vec![egui::Event::PointerMoved(b)]);
+            frame(&ctx, &mut sim, &mut edit, &mut calibrating, vec![egui::Event::PointerMoved(a)]);
+            frame(&ctx, &mut sim, &mut edit, &mut calibrating, vec![button(a, true)]);
+            let during = frame(&ctx, &mut sim, &mut edit, &mut calibrating, vec![egui::Event::PointerMoved(b)]);
             let moved = sim.config.effects.ghosting;
-            let end = frame(&ctx, &mut sim, &mut edit, vec![button(b, false)]);
+            let end = frame(&ctx, &mut sim, &mut edit, &mut calibrating, vec![button(b, false)]);
             if moved != 1.0 {
                 assert!(moved > 2.0, "{moved}");
                 assert!(!during && end);

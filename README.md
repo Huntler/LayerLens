@@ -35,12 +35,17 @@ GUI: drag orbits, Shift-drag moves the light, right/middle-drag pans, scroll zoo
 focuses. ⌘/Ctrl+O open, ⌘/Ctrl+S save scene (`.lens`), ⌘/Ctrl+⇧+S save as, ⌘/Ctrl+E save image, `1`…`9`
 scene, `[` `]` layers (LAYERS tab), Home hero camera.
 
-The SIMULATOR tab (top right) holds the settings of the print simulation. Changes are saved to the JSON file given with
-`--sim`, or to `simulation.json` in the config folder, and the print follows when a slider is released. The file also remembers whether the simulation is on.
+The CAMERA page (window header) holds the lens and focal length, depth of field, what is in focus and the vignette,
+and with them the image size, the look and the samples of the saved image.
 
-The CALIBRATE tab matches the simulation to your printer: print the 3D printer test, compare it with the sample pictures step by
-step, and apply the result to the same config. The samples and their settings are in `assets/calibration`: `steps.toml` describes the
-steps, and `render.py` renders the pictures again after the simulation has changed.
+The SIMULATION page (window header) holds the settings of the print simulation. Changes are saved to the JSON file
+given with `--sim`, or to `simulation.json` in the config folder, and the print follows when a slider is released. The
+file also remembers whether the simulation is on.
+
+The CALIBRATE button on the SIMULATION page matches the simulation to your printer: print the 3D printer test, compare
+it with the sample pictures step by step, and apply the result to the same config. The samples and their settings are
+in `assets/calibration`: `steps.toml` describes the steps, and `render.py` renders the pictures again after the
+simulation has changed.
 
 ## Scenes
 

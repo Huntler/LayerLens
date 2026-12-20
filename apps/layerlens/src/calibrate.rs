@@ -1,4 +1,4 @@
-//! The CALIBRATE tab: compares a real test print with sample renders, step by step, and sets the simulation to match.
+//! The CALIBRATE wizard on the SIMULATION page: compares a real test print with sample renders, step by step, and sets the simulation to match.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -268,7 +268,7 @@ fn summary(ui: &mut Ui, chosen: &BTreeMap<usize, usize>) {
     ui.add_space(8.0);
     text(
         ui,
-        "Apply turns the simulation on with these settings. Skipped parts stay as they are. You can fine-tune everything in the SIMULATOR tab.",
+        "Apply turns the simulation on with these settings. Skipped parts stay as they are. You can fine-tune everything on the SIMULATION page.",
         tok::MUTED,
     );
     text(ui, "The result fits this printer with this filament. Calibrate again for another one.", tok::MUTED);
