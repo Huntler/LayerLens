@@ -21,6 +21,7 @@ eframe = { version = "0.37", default-features = false, features = ["wgpu", "defa
 egui = "0.37"
 egui-wgpu = "0.37"
 toml = "0.8"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 serde = { version = "1", features = ["derive"] }
 rfd = "0.15"
 directories = "6"

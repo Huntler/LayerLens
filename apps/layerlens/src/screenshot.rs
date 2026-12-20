@@ -35,6 +35,8 @@ pub struct Shot {
     pub size: [u32; 2],
     pub page: Page,
     pub tab: Tab,
+    /// The step of the CALIBRATE tab.
+    pub step: usize,
     /// All sections unfolded.
     pub advanced: bool,
     pub scale: f32,
@@ -44,7 +46,7 @@ pub struct Shot {
 }
 
 pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, String)> {
-    let Shot { size, page, tab, advanced, scale, saving, sim } = shot;
+    let Shot { size, page, tab, step, advanced, scale, saving, sim } = shot;
     let rs = gpu().map_err(|e| (EXIT_GPU, format!("No usable GPU: {e}.")))?;
     let ctx = egui::Context::default();
     let mut app = App::with_scenes(&ctx, rs.clone(), true, &[]);
@@ -57,6 +59,7 @@ pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, S
     }
     app.page = page;
     app.tab = tab;
+    app.wizard.go_to(step);
 
     if advanced {
         app.adv = [true; 6];

@@ -1,0 +1,105 @@
+# The steps of the CALIBRATE tab. The app and render.py both read this file, so every slider position has a picture
+# of exactly the values it sets. After a change here or in the simulation, run `python3 render.py` again.
+#
+# set     settings of the simulation config, one value per slider position, from good to bad
+# camera  yaw, pitch and zoom of `layerlens render`; target is the point in the middle, in mm from the print's corner
+# light   azimuth and elevation in degrees; without it the light stays where the studio has it
+
+[[step]]
+id = "bridges"
+title = "Bridges"
+look = "Find the six small bridges marked 2 to 25 and look at them from the side. The longest one tells the most."
+compare = "Good: the lower lines droop a little at most. Bad: lines hang loose, or whole bridges have fallen."
+camera = [-0.35, 0.12, 6.5]
+target = [66, 62, 9]
+[step.set]
+"effects.collapse" = [0, 1, 1.7, 2.3, 3]
+
+[[step]]
+id = "overhangs"
+title = "Overhangs"
+look = "Turn the print over and look at the underside of the two curved arms, near the tips."
+compare = "Good: the lines lie tight together. Bad: they are rough, loose or hang in loops."
+camera = [1.2, -0.1, 4.5]
+target = [33, 80, 50]
+light = [60, 10]
+[step.set]
+"effects.sagging" = [0, 0.5, 1, 2, 3]
+
+[[step]]
+id = "strings"
+title = "Strings"
+look = "Look through the gaps between the four round tubes, against a dark background. Don't remove the threads first."
+compare = "Good: the gaps are clean. Bad: fine threads run from tube to tube."
+camera = [0.35, 0.22, 9]
+target = [74, 20, 7]
+light = [-100, 25]
+[step.set]
+"effects.stringing" = [1, 1.15, 1.3, 1.7, 3]
+
+[[step]]
+id = "flow"
+title = "Corners"
+look = "Look at the corners and ends of the small bridges from above."
+compare = "Good: sharp corners and closed tops. Bad: blobs on the corners and gaps between the lines."
+camera = [0.5, 0.6, 9]
+target = [77, 60, 11]
+light = [-60, 30]
+[step.set]
+"effects.flow" = [1, 1, 1, 1, 1]
+"printer.pressure_advance_error_s" = [0.001, 0.004, 0.008, 0.016, 0.04]
+
+[[step]]
+id = "ripples"
+title = "Ripples"
+look = "Find the block with the four narrow slots. Tilt it under a lamp so that light grazes the wall beside the slots."
+compare = "Good: the wall is flat right up to the slots. Bad: upright waves repeat next to each slot and corner."
+camera = [0.35, 0.12, 11]
+target = [19, 60, 9]
+light = [-70, 12]
+[step.set]
+"effects.ghosting" = [0, 1.5, 2, 2.5, 3]
+"printer.input_shaper.mistuning" = [0.05, 0.2, 0.25, 0.3, 0.4]
+
+[[step]]
+id = "walls"
+title = "Tall walls"
+look = "Look at the back of the print with the large writing, from a low angle."
+compare = "Good: the wall and the edges of the arms are even. Bad: wide bands run across, and the edges look wavy."
+camera = [-1.2, 0.15, 2.4]
+target = [0, 58, 24]
+[step.set]
+"effects.layer_lines" = [1, 1, 1, 1, 1]
+"printer.z_wobble_mm" = [0.01, 0.04, 0.08, 0.14, 0.2]
+
+[[step]]
+id = "tops"
+title = "Flat tops"
+look = "Look at the plate marked HOLE TEST from above, with light from the side."
+compare = "Good: the surface is closed and even. Bad: gaps and grooves show between the lines."
+camera = [0.4, 0.6, 6]
+target = [26, 30, 3]
+light = [-60, 15]
+[step.set]
+"effects.top_surface" = [0, 1, 1.7, 2.3, 3]
+
+[[step]]
+id = "seams"
+title = "Seams"
+look = "Turn the round tubes and find the upright line where every layer starts."
+compare = "Good: the line is hard to find. Bad: it is a clear, rough scar."
+camera = [3.35, 0.35, 13]
+target = [81, 13, 7]
+light = [60, 15]
+[step.set]
+"effects.seams" = [0, 0.8, 1.5, 2.2, 3]
+
+[[step]]
+id = "warping"
+title = "Warping"
+look = "Put the print on a flat table and look at the corners of the base plate from table height."
+compare = "Good: the plate lies flat. Bad: the corners lift and you can see under them."
+camera = [0.78, 0.03, 7]
+target = [99, 1, 3]
+[step.set]
+"effects.warping" = [0, 1, 1.5, 2.2, 3]

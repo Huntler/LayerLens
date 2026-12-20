@@ -13,6 +13,7 @@ use layerlens_render::{self as render, Camera, Catalog, ColorBy, Light, Looks, S
 use layerlens_simulate::config::SimConfig;
 use layerlens_voxel::{self as voxel, Resolution, Volume};
 
+use crate::calibrate::{self, Wizard};
 use crate::jobs::Job;
 use crate::sim::{self, Sim};
 use crate::simulator;
@@ -29,6 +30,7 @@ pub enum Tab {
     View,
     Layers,
     Simulator,
+    Calibrate,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -109,6 +111,8 @@ pub struct App {
     pub sim: Sim,
     /// The number being typed in the simulator panel.
     sim_edit: Option<simulator::Edit>,
+    /// The steps of the CALIBRATE tab.
+    pub wizard: Wizard,
     custom_r: f32,
     /// The print's rotation about the vertical axis in degrees (−180…180), counter-clockwise seen from above.
     pub rotation_z: f32,
@@ -221,6 +225,7 @@ impl App {
             resolution: Resolution::Standard,
             sim: Sim::default(),
             sim_edit: None,
+            wizard: Wizard::default(),
             custom_r: 0.2,
             rotation_z: 0.0,
             filaments: Vec::new(),
@@ -1555,9 +1560,9 @@ impl App {
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
         theme::eyebrow(&mut c, "07", "RENDER");
         let mut rc = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        let tabs = [Tab::View, Tab::Layers, Tab::Simulator];
+        let tabs = [Tab::View, Tab::Layers, Tab::Simulator, Tab::Calibrate];
         let tsel = tabs.iter().position(|t| *t == self.tab);
-        if let Some(i) = theme::cells(&mut rc, &["VIEW", "LAYERS", "SIMULATOR"], tsel, false) {
+        if let Some(i) = theme::cells(&mut rc, &["VIEW", "LAYERS", "SIMULATOR", "CALIBRATE"], tsel, false) {
             self.tab = tabs[i];
         }
         rc.add_space(12.0);
@@ -1577,6 +1582,15 @@ impl App {
             if theme::dropdown(&mut dc, "scene_pick", &mut cur, &idx, |i| defs[*i].label.clone()) {
                 self.set_scene(defs[cur].clone());
             }
+        }
+        if self.tab == Tab::Calibrate {
+            let rect = Rect::from_min_max(Pos2::new(full.min.x, row.max.y + 12.0), full.max);
+            if calibrate::show(ui, rect, &mut self.wizard, &mut self.sim.config) {
+                self.sim.switch(true);
+                self.sim_changed(true);
+                self.tab = Tab::Simulator;
+            }
+            return;
         }
         // Viewport.
         let hint_h = 22.0;

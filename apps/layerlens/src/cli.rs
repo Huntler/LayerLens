@@ -27,7 +27,7 @@ layerlens render <in.gcode|in.gcode.3mf|in.lens> --out shot.png
 layerlens scenes [--json] [--scenes DIR]   list scenes and compile each (validates scene folders)
 layerlens looks [--json] [--looks DIR]     list post-processing looks (validates look files)
 layerlens info <file> [--json]       layers, tools, colours, features, bounds, memory estimate
-layerlens screenshot [file] --out ui.png [--size WxH] [--page view|simulator|filaments] [--advanced] [--scale S] [--saving]
+layerlens screenshot [file] --out ui.png [--size WxH] [--page view|simulator|calibrate|filaments] [--step N] [--advanced] [--scale S] [--saving]
     [--sim CONFIG.json] [--no-sim]
 
 Exit codes: 0 success, 1 bad input, 2 GPU unavailable, 3 out of budget at Draft.";
@@ -705,14 +705,19 @@ pub fn screenshot(a: &[String]) -> i32 {
         "filaments" => crate::app::Page::Filaments,
         _ => crate::app::Page::View,
     };
-    let tab = if args.get("--page") == Some("simulator") { crate::app::Tab::Simulator } else { crate::app::Tab::View };
+    let tab = match args.get("--page") {
+        Some("simulator") => crate::app::Tab::Simulator,
+        Some("calibrate") => crate::app::Tab::Calibrate,
+        _ => crate::app::Tab::View,
+    };
+    let step = args.get("--step").and_then(|s| s.parse().ok()).unwrap_or(0);
     let scale: f32 = args.get("--scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
     let file = args.positional.first().map(PathBuf::from);
     let sim = match sim_flags(&args) {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let shot = crate::screenshot::Shot { size, page, tab, advanced: args.has("--advanced"), scale, saving: args.has("--saving"), sim };
+    let shot = crate::screenshot::Shot { size, page, tab, step, advanced: args.has("--advanced"), scale, saving: args.has("--saving"), sim };
     match crate::screenshot::take(file, &out, shot) {
         Ok(()) => {
             eprintln!("SAVED {}", out.display());

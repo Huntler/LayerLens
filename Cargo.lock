@@ -1881,6 +1881,7 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "env_logger",
+ "image",
  "layerlens-beads",
  "layerlens-egui",
  "layerlens-gcode",
