@@ -5,6 +5,7 @@ mod app;
 mod calibrate;
 mod camera;
 mod cli;
+mod filaments;
 mod jobs;
 mod lens;
 mod load;

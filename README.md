@@ -42,6 +42,10 @@ The SIMULATION page (window header) holds the settings of the print simulation. 
 given with `--sim`, or to `simulation.json` in the config folder, and the print follows when a slider is released. The
 file also remembers whether the simulation is on.
 
+The FILAMENTS page (window header) holds the filament library. NEW and DELETE edit it, and ⌘/Ctrl- or Shift-click
+chooses several filaments to EXPORT to a TOML file; IMPORT reads such files back, several at once, and asks about the
+filaments already in the library under the same name but with other values. Nothing reaches the disk until SAVE LIBRARY.
+
 The scene, the view, the light and everything on the CAMERA page stay for the next print and the next start
 (`camera.toml` in the config folder). Only a picked focus point and the bed plate start anew with each print. A `.lens`
 file shows its own settings and leaves the kept ones alone.

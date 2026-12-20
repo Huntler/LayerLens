@@ -10,7 +10,7 @@ use crate::app::{App, Page};
 use crate::cli::{EXIT_GPU, EXIT_INPUT};
 use crate::sim::Sim;
 
-fn gpu() -> Result<egui_wgpu::RenderState, String> {
+pub fn gpu() -> Result<egui_wgpu::RenderState, String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapter = pollster::block_on(
         instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() }),

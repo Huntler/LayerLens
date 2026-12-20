@@ -1,9 +1,11 @@
 //! The application: window chrome, layout, control sections, the viewport and the filaments page.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::camera::{Keeper, Kept};
+use crate::filaments;
 use crate::lens::{self, LensScene};
 use egui::{Align2, Color32, CursorIcon, Frame, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, ViewportCommand};
 use layerlens_egui::SceneView;
@@ -132,6 +134,8 @@ pub struct App {
     library: Library,
     library_path: Option<PathBuf>,
     lib_sel: usize,
+    /// The rows chosen with ⌘/Ctrl- or Shift-click; empty means only `lib_sel`.
+    lib_marked: BTreeSet<usize>,
     lib_dirty: bool,
     fil_open: Option<usize>,
     hex_edit: Vec<String>,
@@ -156,6 +160,31 @@ pub struct App {
     pub look_strength: f32,
     /// Keeps the camera settings and the scene for the next print and the next start.
     keeper: Keeper,
+    /// The import waiting for its conflicts to be decided in the popup.
+    import: Option<filaments::Import>,
+}
+
+/// The library selection and marks after a click on row `i`. A plain click selects one row and clears the
+/// marks; ⌘/Ctrl-click marks or unmarks row `i` and keeps the others; Shift-click marks the range from the
+/// selected row to `i`. The selection stays marked, so it is always part of what gets exported.
+fn marked_after_click(sel: usize, marked: &BTreeSet<usize>, i: usize, cmd: bool, shift: bool) -> (usize, BTreeSet<usize>) {
+    if shift {
+        let mut m = BTreeSet::new();
+        m.insert(sel);
+        m.extend(sel.min(i)..=sel.max(i));
+        return (sel, m);
+    }
+    if cmd {
+        let mut m = marked.clone();
+        if !m.insert(i) {
+            m.remove(&i);
+        }
+        if !m.is_empty() && !m.contains(&sel) {
+            m.insert(sel); // the selection is always part of the export
+        }
+        return (sel, m);
+    }
+    (i, BTreeSet::new())
 }
 
 fn fmt_count(n: u64) -> String {
@@ -261,6 +290,7 @@ impl App {
             library,
             library_path,
             lib_sel: 0,
+            lib_marked: BTreeSet::new(),
             lib_dirty: false,
             fil_open: None,
             hex_edit: Vec::new(),
@@ -279,6 +309,7 @@ impl App {
             look: "clean".into(),
             look_strength: 1.0,
             keeper: Keeper::default(),
+            import: None,
         }
     }
 
@@ -852,6 +883,100 @@ impl App {
         }
     }
 
+    /// The filaments to export: the marked rows, or the selected one when nothing is marked.
+    fn chosen_filaments(&self) -> Vec<Filament> {
+        let marked = &self.lib_marked;
+        self.library
+            .filaments
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| if marked.is_empty() { *i == self.lib_sel } else { marked.contains(i) })
+            .map(|(_, f)| f.clone())
+            .collect()
+    }
+
+    /// Exports the chosen filaments to a TOML file, the same format as the library file.
+    fn export_library(&mut self) {
+        if self.headless {
+            return;
+        }
+        let chosen = self.chosen_filaments();
+        let name = match chosen.as_slice() {
+            [f] if !f.name.trim().is_empty() => f.name.trim().replace(['/', '\\', ':'], "-"),
+            _ => "filaments".into(),
+        };
+        let Some(path) = rfd::FileDialog::new().add_filter("Filaments", &["toml"]).set_file_name(format!("{name}.toml")).save_file() else { return };
+        let saved = Library { filaments: chosen }.save(&path);
+        match saved {
+            Ok(()) => self.status = (StatusKind::Ready, "EXPORTED".into(), path.display().to_string()),
+            Err(e) => self.error("ERROR", format!("Couldn't export the filaments: {e}.")),
+        }
+    }
+
+    /// Asks for the files to import (several at once) and imports them.
+    fn import_dialog(&mut self) {
+        if self.headless {
+            return;
+        }
+        let Some(paths) = rfd::FileDialog::new().add_filter("Filaments", &["toml"]).pick_files() else { return };
+        self.import_filaments(&paths);
+    }
+
+    /// Imports the filaments of `paths`, joined in order (a later name wins). Without conflicts they go
+    /// straight into the library; with conflicts the popup decides. One bad file imports nothing. Runs
+    /// without a dialog, so a test can drive it.
+    pub fn import_filaments(&mut self, paths: &[PathBuf]) {
+        if paths.is_empty() {
+            return;
+        }
+        let mut imported: Vec<Filament> = Vec::new();
+        for path in paths {
+            match filaments::read(path) {
+                Ok(fs) => {
+                    for f in fs {
+                        match imported.iter_mut().position(|x| x.name == f.name) {
+                            Some(k) => imported[k] = f,
+                            None => imported.push(f),
+                        }
+                    }
+                }
+                Err(e) => {
+                    self.error("IMPORT ERROR", e);
+                    return;
+                }
+            }
+        }
+        let import = filaments::compare(&self.library, imported);
+        if import.conflicts.is_empty() {
+            self.apply_import(import);
+        } else {
+            self.import = Some(import);
+        }
+    }
+
+    /// Puts `import` into the library and reports what happened. Nothing is written to disk; the page's
+    /// SAVE LIBRARY button does that, as after NEW.
+    fn apply_import(&mut self, import: filaments::Import) {
+        let same = import.same;
+        let kept = import.conflicts.iter().filter(|c| !c.overwrite).count();
+        let (added, overwritten) = import.apply(&mut self.library);
+        if added > 0 || overwritten > 0 {
+            self.lib_dirty = true;
+        }
+        self.lib_marked.clear();
+        // The selected filament may have new values, so its colour must match again.
+        if let Some(f) = self.library.filaments.get(self.lib_sel.min(self.library.filaments.len().saturating_sub(1))) {
+            self.lib_hex = f.hex();
+        }
+        let mut parts: Vec<String> = Vec::new();
+        for (n, word) in [(added, "added"), (overwritten, "overwritten"), (kept, "kept"), (same, "unchanged")] {
+            if n > 0 {
+                parts.push(format!("{n} {word}"));
+            }
+        }
+        self.status = (StatusKind::Ready, "IMPORTED".into(), parts.join(", "));
+    }
+
     // ---------------------------------------------------------------- frame
 
     /// One frame of UI. `maximized` reports the window state (for the chrome).
@@ -893,7 +1018,7 @@ impl App {
         });
         // Hairlines between header/left/footer.
         let screen = ui.ctx().content_rect();
-        let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("rules")));
+        let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("rules")));
         let s = Stroke::new(1.0, tok::LINE);
         p.line_segment([Pos2::new(screen.min.x, m::HEADER_H - 0.5), Pos2::new(screen.max.x, m::HEADER_H - 0.5)], s);
         if let Some((f, _)) = self.export_progress() {
@@ -905,10 +1030,23 @@ impl App {
         if !self.is_mac && !maximized && !self.headless {
             self.resize_band(ui, screen);
         }
+        // The import popup decides on the conflicts; it blocks everything behind it.
+        if let Some(mut import) = self.import.take() {
+            match filaments::popup(ui.ctx(), &self.library, &mut import) {
+                Some(true) => self.apply_import(import),
+                Some(false) => {}
+                None => self.import = Some(import),
+            }
+        }
         self.keeper.note(self.camera_settings());
     }
 
     fn input(&mut self, ctx: &egui::Context) {
+        // While the import popup is open nothing else happens: the popup decides, and the library must not
+        // change behind it.
+        if self.import.is_some() {
+            return;
+        }
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if let Some(p) = dropped.into_iter().next() {
             self.open(p, None);
@@ -1831,9 +1969,12 @@ impl App {
                 for (i, f) in self.library.filaments.clone().iter().enumerate() {
                     let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
                     let sel = i == self.lib_sel;
-                    if sel {
+                    let marked = self.lib_marked.contains(&i);
+                    if sel || marked {
                         ui.painter().rect_filled(r, 0.0, tok::SUNKEN);
-                        ui.painter().rect_filled(Rect::from_min_size(r.min, Vec2::new(2.0, r.height())), 0.0, tok::ACCENT);
+                        if sel {
+                            ui.painter().rect_filled(Rect::from_min_size(r.min, Vec2::new(2.0, r.height())), 0.0, tok::ACCENT);
+                        }
                     } else if resp.hovered() {
                         ui.painter().rect_filled(r, 0.0, tok::SUNKEN);
                     }
@@ -1845,7 +1986,7 @@ impl App {
                         Align2::LEFT_CENTER,
                         &n,
                         Type::Body,
-                        if sel { tok::INK_STRONG } else { tok::INK },
+                        if sel || marked { tok::INK_STRONG } else { tok::INK },
                     );
                     theme::text_at(
                         ui,
@@ -1856,8 +1997,13 @@ impl App {
                         tok::FAINT,
                     );
                     if resp.clicked() {
-                        self.lib_sel = i;
-                        self.lib_hex = f.hex();
+                        let (cmd, shift) = ui.ctx().input(|i| (i.modifiers.command, i.modifiers.shift));
+                        let (sel, marked) = marked_after_click(self.lib_sel, &self.lib_marked, i, cmd, shift);
+                        self.lib_sel = sel;
+                        self.lib_marked = marked;
+                        if let Some(f) = self.library.filaments.get(sel) {
+                            self.lib_hex = f.hex();
+                        }
                     }
                     resp.on_hover_cursor(CursorIcon::PointingHand);
                 }
@@ -1867,14 +2013,34 @@ impl App {
                         self.library.filaments.push(Filament::from_color("New filament", [200, 200, 200]));
                         self.lib_sel = self.library.filaments.len() - 1;
                         self.lib_hex = "#C8C8C8".into();
+                        self.lib_marked.clear();
                         self.lib_dirty = true;
                     }
                     if theme::button(ui, "DELETE", false, !self.library.filaments.is_empty(), 0.0).clicked() && !self.library.filaments.is_empty() {
                         self.library.filaments.remove(self.lib_sel.min(self.library.filaments.len() - 1));
                         self.lib_sel = self.lib_sel.saturating_sub(1);
+                        self.lib_marked.clear();
                         self.lib_dirty = true;
                     }
                 });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if theme::button(ui, "IMPORT", false, true, 0.0).clicked() {
+                        self.import_dialog();
+                    }
+                    let n = self.lib_marked.len().max(1);
+                    let label = if n > 1 { format!("EXPORT {n}") } else { "EXPORT".to_string() };
+                    if theme::button(ui, &label, false, !self.library.filaments.is_empty(), 0.0).clicked() {
+                        self.export_library();
+                    }
+                });
+                ui.add_space(6.0);
+                let hint = if self.is_mac {
+                    "⌘-click or Shift-click chooses several to export."
+                } else {
+                    "Ctrl-click or Shift-click chooses several to export."
+                };
+                theme::label(ui, hint, Type::Body, tok::FAINT);
                 ui.add_space(24.0);
             });
         });
@@ -1976,5 +2142,65 @@ impl App {
                 theme::label(ui, "Layers of 0.20 mm, computed with the optics model.", Type::Body, tok::FAINT);
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clicks_choose_rows_for_export() {
+        // A plain click selects one row and clears the marks.
+        assert_eq!(marked_after_click(3, &BTreeSet::from([1, 3]), 6, false, false), (6, BTreeSet::new()));
+        // ⌘-click marks a row and keeps the others; the selection stays marked.
+        assert_eq!(marked_after_click(3, &BTreeSet::new(), 6, true, false), (3, BTreeSet::from([3, 6])));
+        assert_eq!(marked_after_click(3, &BTreeSet::from([3, 6]), 8, true, false), (3, BTreeSet::from([3, 6, 8])));
+        // ⌘-click on a marked row unmarks it, without losing the others.
+        assert_eq!(marked_after_click(3, &BTreeSet::from([3, 6, 8]), 6, true, false), (3, BTreeSet::from([3, 8])));
+        // The selected row is always part of the export, so ⌘-clicking it keeps it marked.
+        assert_eq!(marked_after_click(3, &BTreeSet::from([3, 6]), 3, true, false), (3, BTreeSet::from([3, 6])));
+        // Unmarking the selection when it is the only mark leaves the marks empty; the selection still exports.
+        assert_eq!(marked_after_click(3, &BTreeSet::from([3]), 3, true, false), (3, BTreeSet::new()));
+        // Shift-click marks the range from the selected row to the clicked one, in both directions.
+        assert_eq!(marked_after_click(3, &BTreeSet::new(), 6, false, true), (3, BTreeSet::from([3, 4, 5, 6])));
+        assert_eq!(marked_after_click(6, &BTreeSet::new(), 3, false, true), (6, BTreeSet::from([3, 4, 5, 6])));
+    }
+
+    #[test]
+    fn an_import_asks_before_it_overwrites() {
+        let Ok(rs) = crate::screenshot::gpu() else { return };
+        let ctx = egui::Context::default();
+        let mut app = App::with_scenes(&ctx, rs, true, &[]);
+        let dir = std::env::temp_dir().join(format!("layerlens-import-{}", std::process::id()));
+        let own = app.library.filaments[0].clone();
+        let file = |name: &str, filaments: Vec<Filament>| {
+            let path = dir.join(name);
+            Library { filaments }.save(&path).expect("save");
+            path
+        };
+        let new = file("new.toml", vec![own.clone(), Filament::from_color("Mine", [1, 2, 3])]);
+        let other = file("other.toml", vec![Filament { td_mm: own.td_mm + 1.0, ..own.clone() }, Filament::from_color("Second", [4, 5, 6])]);
+        let bad = dir.join("bad.toml");
+        std::fs::write(&bad, "nonsense").expect("write");
+        let count = app.library.filaments.len();
+
+        app.import_filaments(&[new.clone(), bad]);
+        assert!(app.import.is_none() && app.status.0 == StatusKind::Error);
+        assert!(app.library.filaments.len() == count && !app.lib_dirty);
+
+        app.import_filaments(&[new]);
+        assert!(app.import.is_none() && app.lib_dirty);
+        assert_eq!(app.library.filaments.len(), count + 1);
+        assert_eq!(app.status.2, "1 added, 1 unchanged");
+
+        app.import_filaments(&[other]);
+        assert_eq!(app.library.filaments.len(), count + 1, "nothing before the decision");
+        let mut import = app.import.take().expect("a question");
+        import.conflicts[0].overwrite = true;
+        app.apply_import(import);
+        assert_eq!(app.library.filaments[0].td_mm, own.td_mm + 1.0);
+        assert_eq!(app.status.2, "1 added, 1 overwritten");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
