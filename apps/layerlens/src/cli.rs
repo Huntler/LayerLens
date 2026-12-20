@@ -126,7 +126,7 @@ fn parse_filament(spec: &str, base: &mut Vec<optics::Filament>) -> Result<(), St
     let lib = Library::builtin();
     let mut f = lib.resolve(color, None);
     if let Some(td) = td {
-        f.td_mm = td.clamp(0.1, 50.0);
+        f.td_mm = td.clamp(0.1, 100.0);
         f.td_estimated = false;
     }
     if let Some(s) = surface {

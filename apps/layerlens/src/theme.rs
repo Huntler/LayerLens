@@ -291,14 +291,15 @@ pub fn cells(ui: &mut Ui, options: &[&str], selected: Option<usize>, fill: bool)
     let widths: Vec<f32> = options.iter().map(|o| text_size(ui, o, Type::Hud).x + 2.0 * m::CELL_PAD).collect();
     let natural: f32 = widths.iter().sum();
     let total = if fill { ui.available_width().max(natural) } else { natural };
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(total, m::CONTROL_H), Sense::hover());
+    let (rect, row) = ui.allocate_exact_size(Vec2::new(total, m::CONTROL_H), Sense::hover());
     let extra = (total - natural) / options.len().max(1) as f32;
     let mut x = rect.min.x;
     let mut clicked = None;
     for (i, o) in options.iter().enumerate() {
         let w = widths[i] + extra;
         let r = Rect::from_min_size(Pos2::new(x, rect.min.y), Vec2::new(w, m::CONTROL_H));
-        let id = ui.scope_id().with(("cells", o, i));
+        // From the row's own id: two rows with the same labels in one panel must not share their clicks.
+        let id = row.id.with(i);
         let resp = ui.interact(r, id, Sense::click());
         let sel = selected == Some(i);
         let (fill_c, fg) = if sel {
@@ -661,6 +662,23 @@ mod dropdown_tests {
             let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
             ctx.run_ui(input, |ui| ui_fn(ui)).drop_without_applying_deltas();
         }
+    }
+
+    #[test]
+    fn rows_with_the_same_labels_do_not_share_clicks() {
+        let ctx = egui::Context::default();
+        let mut picked = [None; 2];
+        let mut f = |ui: &mut Ui| {
+            ui.set_width(200.0);
+            for p in &mut picked {
+                if let Some(k) = cells(ui, &["A", "B"], None, true) {
+                    *p = Some(k);
+                }
+            }
+        };
+        click(&ctx, Pos2::new(150.0, 10.0), &mut f);
+        drop(f);
+        assert_eq!(picked, [Some(1), None]);
     }
 
     #[test]

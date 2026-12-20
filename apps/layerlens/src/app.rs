@@ -170,6 +170,16 @@ fn fmt_mb(bytes: u64) -> String {
     if mb < 10.0 { format!("{mb:.1} MB") } else { format!("{mb:.0} MB") }
 }
 
+/// The TDs a slider offers: translucent filaments go up to the end of the meters' scale.
+fn td_range(surface: Surface) -> std::ops::RangeInclusive<f32> {
+    if surface == Surface::Translucent { 0.1..=100.0 } else { 0.1..=10.0 }
+}
+
+/// The TD estimated from a colour, for this kind of filament.
+fn td_estimate(color: [u8; 3], surface: Surface) -> f32 {
+    if surface == Surface::Translucent { optics::estimate_translucent_td(color) } else { optics::estimate_td(color) }
+}
+
 fn color32(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
 }
@@ -1206,15 +1216,14 @@ impl App {
                 self.fil_open = if self.fil_open == Some(i) { None } else { Some(i) };
             }
             resp.on_hover_cursor(CursorIcon::PointingHand);
-            let opts = ["MATTE", "BASIC", "SILK"];
-            let sel = match f.surface {
-                Surface::Matte => Some(0),
-                Surface::Basic => Some(1),
-                Surface::Silk => Some(2),
-                Surface::Translucent => None,
-            };
-            if let Some(k) = theme::cells(ui, &opts, sel, true) {
-                self.filaments[i].surface = [Surface::Matte, Surface::Basic, Surface::Silk][k];
+            let sel = Surface::ALL.iter().position(|s| *s == f.surface);
+            let labels: Vec<&str> = Surface::ALL.iter().map(|s| s.label()).collect();
+            if let Some(k) = theme::cells(ui, &labels, sel, true) {
+                let f = &mut self.filaments[i];
+                if f.surface != Surface::ALL[k] && f.td_estimated {
+                    f.td_mm = td_estimate(f.color, Surface::ALL[k]);
+                }
+                f.surface = Surface::ALL[k];
                 changed = true;
             }
             if self.fil_open == Some(i) {
@@ -1255,7 +1264,7 @@ impl App {
             if open {
                 let mut td = self.filaments[i].td_mm;
                 theme::param_row(ui, "TD", &format!("{td:.2} MM"), self.filaments[i].td_estimated);
-                if theme::slider(ui, &format!("td{i}"), &mut td, 0.1..=10.0, f.td_mm, 0.05).changed() {
+                if theme::slider(ui, &format!("td{i}"), &mut td, td_range(f.surface), f.td_mm, 0.05).changed() {
                     self.filaments[i].td_mm = td;
                     self.filaments[i].td_estimated = false;
                     changed = true;
@@ -1835,8 +1844,8 @@ impl App {
                     }
                 });
                 theme::param_row(ui, "TD", &format!("{:.2} MM{}", f.td_mm, if f.td_estimated { " · ESTIMATED" } else { "" }), f.td_estimated);
-                let est = optics::estimate_td(f.color);
-                if theme::slider(ui, "lib_td", &mut f.td_mm, 0.1..=10.0, est, 0.05).changed() {
+                let est = td_estimate(f.color, f.surface);
+                if theme::slider(ui, "lib_td", &mut f.td_mm, td_range(f.surface), est, 0.05).changed() {
                     f.td_estimated = false;
                     self.lib_dirty = true;
                 }
