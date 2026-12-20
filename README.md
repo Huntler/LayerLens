@@ -2,10 +2,10 @@
 
 Photo-realistic renders of sliced 3D prints. LayerLens reads G-code (`.gcode`, `.gcode.3mf`), voxelises the
 deposited plastic and path-traces it on the GPU (wgpu: Metal, Vulkan, DX12) with layer lines, top-surface toolpaths,
-seams, colour layering and filament translucency, in a studio, on an open book on a pillow, on the print bed, or on
-a workbench cutting mat.
+seams, colour layering and filament translucency, in a studio, on the print bed, or inside
+a 3D scan of your own.
 
-This is the app: GUI, command line, `.lens` scene files, and the bed and workbench scenes. Simulation and rendering are in
+This is the app: GUI, command line, `.lens` scene files, and the bed and custom scenes. Simulation and rendering are in
 [`layerlens-engine`](../layerlens-engine), which also holds the design ([SPEC.md](../layerlens-engine/SPEC.md),
 [DECISIONS.md](../layerlens-engine/DECISIONS.md)) and the demo prints.
 
@@ -50,6 +50,19 @@ The scene, the view, the light and everything on the CAMERA page stay for the ne
 (`camera.toml` in the config folder). Only a picked focus point and the bed plate start anew with each print. A `.lens`
 file shows its own settings and leaves the kept ones alone.
 
+The SCENES page (window header) changes the values of the shown scene: colours and light, how far the studio desk reaches,
+the size of the bed. It also imports the capture for the CUSTOM scene:
+
+- `.fbx`: a mesh with one texture inside, as Scaniverse exports it (binary FBX).
+- `.ply`: Gaussian splats (uncompressed 3DGS), or a point cloud with colours, which looks coarse up close and may have
+  holes.
+
+Until then CUSTOM can't be chosen. LayerLens copies the file to `splats/` in the config folder, looks for a level surface to
+stand the print on, and offers sliders for the size of the capture and the place of the print. The capture shows its own
+colours (of splats only the base colour, no view-dependent shine), and the print casts its shadow on it. Everything is kept in `scenes.toml`
+in the config folder and also counts for `layerlens render`. A `.lens` file names its scene but holds neither the capture nor
+these values.
+
 The CALIBRATE button on the SIMULATION page matches the simulation to your printer: print the 3D printer test, compare
 it with the sample pictures step by step, and apply the result to the same config. The samples and their settings are
 in `assets/calibration`: `steps.toml` describes the steps, and `render.py` renders the pictures again after the
@@ -57,7 +70,7 @@ simulation has changed.
 
 ## Scenes
 
-The environments (studio, book on a pillow, print bed, workbench) are folders: a `scene.toml`
+The environments are folders (the studio is in the engine, the bed in `scenes/bed`, CUSTOM in `scenes/_custom`): a `scene.toml`
 manifest and a `scene.wgsl` shader each. Add your own there, or in the config folder, and they hot-reload while the
 app runs. `layerlens scenes` lists and validates them. The [scene guide](../layerlens-engine/crates/render/scenes/README.md) covers the interface, the
 manifest and how to make scenes look real.

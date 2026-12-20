@@ -1,4 +1,4 @@
-//! Where scene folders come from: the built-ins (the renderer's own, plus the repository's `scenes/`), then, overriding them
+//! Where scene folders come from: the built-ins (the renderer's studio and the repository's `scenes/bed`), then, overriding them
 //! by id, `./scenes` (when run from a checkout), the user's config folder (`…/LayerLens/scenes`), every folder in
 //! `LAYERLENS_SCENES` (separated like `PATH`) and `--scenes DIR` on the command line.
 //!
@@ -6,35 +6,38 @@
 //! user's config folder (`…/LayerLens/looks`), every folder in `LAYERLENS_LOOKS` and `--looks DIR`.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use layerlens_render::look::LookError;
-use layerlens_render::{Catalog, Looks, SceneError};
+use layerlens_render::{Catalog, Looks, SceneError, SettingDef};
 
 /// One embedded file: (name, bytes).
 type File = (&'static str, &'static [u8]);
 
-/// This app's own scenes: (id, files).
-const SCENES: &[(&str, &[File])] = &[
-    ("bed", &[("scene.toml", include_bytes!("../../../scenes/bed/scene.toml")), ("scene.wgsl", include_bytes!("../../../scenes/bed/scene.wgsl"))]),
-    (
-        "workbench",
-        &[
-            ("scene.toml", include_bytes!("../../../scenes/workbench/scene.toml")),
-            ("scene.wgsl", include_bytes!("../../../scenes/workbench/scene.wgsl")),
-            ("digits.png", include_bytes!("../../../scenes/workbench/digits.png")),
-        ],
-    ),
-];
+const BED: &[File] =
+    &[("scene.toml", include_bytes!("../../../scenes/bed/scene.toml")), ("scene.wgsl", include_bytes!("../../../scenes/bed/scene.wgsl"))];
+const CUSTOM: &[File] =
+    &[("scene.toml", include_bytes!("../../../scenes/_custom/scene.toml")), ("scene.wgsl", include_bytes!("../../../scenes/_custom/scene.wgsl"))];
 
-/// The renderer's built-in scenes and this app's own.
+/// The renderer's studio and this app's bed.
 pub fn builtin() -> Catalog {
-    let mut c = Catalog::builtin();
-    for (id, files) in SCENES {
-        if let Err(e) = c.add(id, files) {
-            log::error!("built-in {e}");
-        }
-    }
+    let mut c = Catalog::default();
+    c.insert((*layerlens_render::Setting::studio().def).clone());
+    add(&mut c, "bed", BED);
     c
+}
+
+/// The scene that shows an imported capture, still without one.
+pub fn custom() -> Option<Arc<SettingDef>> {
+    let mut c = Catalog::default();
+    add(&mut c, "custom", CUSTOM);
+    c.get("custom")
+}
+
+fn add(c: &mut Catalog, id: &str, files: &[File]) {
+    if let Err(e) = c.add(id, files) {
+        log::error!("built-in {e}");
+    }
 }
 
 /// The runtime scene folders, in loading order (later ones override earlier ones).
@@ -100,16 +103,14 @@ mod tests {
     fn builtins_parse() {
         let c = builtin();
         let ids: Vec<&str> = c.all().iter().map(|d| d.id.as_str()).collect();
-        assert_eq!(ids, ["studio", "book", "bed", "workbench"]);
-        assert_eq!(c.auto(2.0).map(|d| d.id.clone()).as_deref(), Some("book"));
+        assert_eq!(ids, ["studio", "bed"]);
         assert_eq!(c.auto(20.0).map(|d| d.id.clone()).as_deref(), Some("bed"));
     }
 
     #[test]
     fn own_scenes_compile() {
         let Ok((device, queue)) = render::headless_device() else { return };
-        for (id, _) in SCENES {
-            let def = builtin().get(id).expect("embedded");
+        for def in builtin().all().iter().cloned().chain(custom()) {
             render::compile_setting(&device, &queue, &def).unwrap_or_else(|e| panic!("{e}"));
         }
     }

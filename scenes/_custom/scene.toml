@@ -1,0 +1,33 @@
+# The CUSTOM scene: an imported capture (splats or a textured mesh) around the print. Not listed as a folder (leading underscore); the
+# app adds it when a capture is imported (apps/layerlens/src/captures.rs) and writes [params].
+label = "CUSTOM"
+description = "An imported capture."
+order = 100
+
+[camera]
+yaw = 0.55
+pitch = 0.42
+zoom = 0.8
+focus = "center"
+
+[lens]
+dof = false
+aperture_mm = 3.0
+vignette = false
+vignette_strength = 1.0
+
+[light]
+# Without `distance` the light is the same everywhere, so the capture keeps its own colours.
+angular_radius = 0.1
+key = [2.2, 2.1, 1.95]
+horizon = [0.62, 0.58, 0.52]
+zenith = [0.78, 0.82, 0.88]
+ground = [0.08, 0.075, 0.07]
+
+[colors]
+under = [0.36, 0.34, 0.31]
+backdrop = [0.05, 0.05, 0.06]
+
+[params]
+# [0]–[2]: the rows of the matrix from millimetres around the print's foot to the capture's coordinates.
+values = [[0.001, 0.0, 0.0, 0.0], [0.0, 0.001, 0.0, 0.0], [0.0, 0.0, 0.001, 0.0]]

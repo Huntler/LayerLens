@@ -1942,6 +1942,7 @@ version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "bytemuck",
+ "flate2",
  "image",
  "layerlens-beads",
  "layerlens-optics",

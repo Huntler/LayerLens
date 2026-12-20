@@ -288,6 +288,11 @@ pub fn button(ui: &mut Ui, text: &str, primary: bool, enabled: bool, min_width: 
 
 /// Segmented choice. `fill` stretches the cells over the available width. Returns the clicked index.
 pub fn cells(ui: &mut Ui, options: &[&str], selected: Option<usize>, fill: bool) -> Option<usize> {
+    cells_off(ui, options, selected, fill, None)
+}
+
+/// Like [`cells`], with the cell `off` = (index, why) greyed out and not clickable.
+pub fn cells_off(ui: &mut Ui, options: &[&str], selected: Option<usize>, fill: bool, off: Option<(usize, &str)>) -> Option<usize> {
     let widths: Vec<f32> = options.iter().map(|o| text_size(ui, o, Type::Hud).x + 2.0 * m::CELL_PAD).collect();
     let natural: f32 = widths.iter().sum();
     let total = if fill { ui.available_width().max(natural) } else { natural };
@@ -300,10 +305,13 @@ pub fn cells(ui: &mut Ui, options: &[&str], selected: Option<usize>, fill: bool)
         let r = Rect::from_min_size(Pos2::new(x, rect.min.y), Vec2::new(w, m::CONTROL_H));
         // From the row's own id: two rows with the same labels in one panel must not share their clicks.
         let id = row.id.with(i);
-        let resp = ui.interact(r, id, Sense::click());
+        let why = off.filter(|o| o.0 == i).map(|o| o.1);
+        let resp = ui.interact(r, id, if why.is_some() { Sense::hover() } else { Sense::click() });
         let sel = selected == Some(i);
         let (fill_c, fg) = if sel {
             (tok::INVERT_BG, tok::INVERT_FG)
+        } else if why.is_some() {
+            (Color32::TRANSPARENT, tok::LINE_STRONG.gamma_multiply(0.6))
         } else if resp.hovered() {
             (tok::SUNKEN, tok::INK_STRONG)
         } else {
@@ -320,7 +328,10 @@ pub fn cells(ui: &mut Ui, options: &[&str], selected: Option<usize>, fill: bool)
         if resp.clicked() {
             clicked = Some(i);
         }
-        resp.on_hover_cursor(CursorIcon::PointingHand);
+        match why {
+            Some(why) => resp.on_hover_text(why),
+            None => resp.on_hover_cursor(CursorIcon::PointingHand),
+        };
         x += w;
     }
     ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, tok::LINE_STRONG), StrokeKind::Inside);

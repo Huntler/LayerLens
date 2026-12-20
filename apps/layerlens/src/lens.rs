@@ -92,7 +92,7 @@ pub struct LensView {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LensSetting {
-    /// The scene id: a folder name in `scenes/` ("studio", "book", "bed", or your own).
+    /// The scene id: a folder name in `scenes/` ("studio", "bed", "custom", or your own).
     pub kind: Option<String>,
     /// "smooth", "textured" or "engineering".
     pub plate: Option<String>,

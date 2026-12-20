@@ -34,6 +34,8 @@ pub fn gpu() -> Result<egui_wgpu::RenderState, String> {
 pub struct Shot {
     pub size: [u32; 2],
     pub page: Page,
+    /// The scene, if not the automatic one.
+    pub setting: Option<String>,
     /// The SIMULATION page shows the calibration instead of the print.
     pub calibrating: bool,
     /// The step of the CALIBRATE wizard.
@@ -47,11 +49,14 @@ pub struct Shot {
 }
 
 pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, String)> {
-    let Shot { size, page, calibrating, step, advanced, scale, saving, sim } = shot;
+    let Shot { size, page, setting, calibrating, step, advanced, scale, saving, sim } = shot;
     let rs = gpu().map_err(|e| (EXIT_GPU, format!("No usable GPU: {e}.")))?;
     let ctx = egui::Context::default();
     let mut app = App::with_scenes(&ctx, rs.clone(), true, &[]);
     app.sim = sim;
+    if let Some(f) = crate::app::scenes_path() {
+        app.keep_scenes(f);
+    }
     if let Some(f) = file {
         if !f.exists() {
             return Err((EXIT_INPUT, format!("Couldn't open {}: no such file.", f.display())));
@@ -72,6 +77,11 @@ pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, S
     let t0 = std::time::Instant::now();
     // Run frames until the viewport has converged (or a time limit), so the screenshot shows a finished render.
     for frame in 0..400 {
+        if frame == 1
+            && let Some(def) = setting.as_deref().and_then(|id| app.catalog.get(id))
+        {
+            app.set_scene(def);
+        }
         let mut input = egui::RawInput { screen_rect: Some(screen), time: Some(frame as f64 / 60.0 + 10.0), ..Default::default() };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
         let out_frame = ctx.run_ui(input, |ui| app.ui(ui));
@@ -178,6 +188,130 @@ mod tests {
     }
 
     #[test]
+    fn a_slider_on_the_scenes_page_changes_the_shown_scene_and_stays() {
+        let Ok(rs) = gpu() else { return };
+        let dir = std::env::temp_dir().join(format!("layerlens-tune-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let print = dir.join("print.gcode");
+        std::fs::write(&print, layerlens_gcode::synth::cylinder(20.0, 30.0, [50.0, 50.0])).expect("print");
+        let ctx = egui::Context::default();
+        let start = || {
+            let mut app = App::with_scenes(&ctx, rs.clone(), true, &[]);
+            app.keep_scenes(dir.join("scenes.toml"));
+            app
+        };
+        let mut app = start();
+        app.open(print.clone(), None);
+        frame(&ctx, &mut app);
+        app.page = Page::Scenes;
+        let width = |app: &App| app.doc.as_ref().expect("print").scene.setting().def.manifest.params.values[0][0];
+        assert_eq!((app.setting.id(), width(&app)), ("bed", 256.0));
+        let send = |app: &mut App, event| {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1200.0, 700.0));
+            let input = egui::RawInput { screen_rect: Some(screen), events: vec![event], ..Default::default() };
+            let _ = ctx.run_ui(input, |ui| app.ui(ui));
+        };
+        // PLATE WIDTH is the first slider; look for it from the top.
+        for y in (140..220).step_by(8) {
+            let at = |x| egui::Pos2::new(x, y as f32);
+            let button =
+                |x, pressed| egui::Event::PointerButton { pos: at(x), button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            for e in [egui::Event::PointerMoved(at(120.0)), button(120.0, true), egui::Event::PointerMoved(at(310.0)), button(310.0, false)] {
+                send(&mut app, e);
+            }
+            if width(&app) != 256.0 {
+                break;
+            }
+        }
+        let wide = width(&app);
+        assert!(wide > 500.0, "{wide}");
+        // The arrow keys take small steps from there.
+        for _ in 0..3 {
+            for pressed in [true, false] {
+                let key = egui::Key::ArrowLeft;
+                send(&mut app, egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() });
+            }
+        }
+        assert_eq!(width(&app), wide - 3.0);
+        let wide = width(&app);
+        app.save_scenes();
+        assert_eq!(start().catalog.get("bed").expect("bed").manifest.params.values[0][0], wide);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_capture_is_the_custom_scene_until_it_is_removed() {
+        use crate::captures::{CUSTOM, sample_ply};
+        let Ok(rs) = gpu() else { return };
+        let dir = std::env::temp_dir().join(format!("layerlens-captures-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("config")).expect("dir");
+        let (file, copy) = (dir.join("config/scenes.toml"), dir.join("config/splats/room.ply"));
+        let (room, bad, print) = (dir.join("room.ply"), dir.join("bad.ply"), dir.join("print.gcode"));
+        std::fs::write(&room, sample_ply()).expect("room");
+        std::fs::write(&bad, "nonsense").expect("bad");
+        std::fs::write(&print, layerlens_gcode::synth::cylinder(20.0, 30.0, [50.0, 50.0])).expect("print");
+        let ctx = egui::Context::default();
+        let start = || {
+            let mut app = App::with_scenes(&ctx, rs.clone(), true, &[]);
+            app.keep_scenes(file.clone());
+            app.keep_camera(dir.join("config/camera.toml"));
+            frame(&ctx, &mut app);
+            app.open(print.clone(), None);
+            frame(&ctx, &mut app);
+            assert!(app.doc.as_ref().is_some_and(|d| d.scene.setting_error().is_none()));
+            app
+        };
+        let mut app = start();
+        assert!(app.catalog.get(CUSTOM).is_none());
+        app.import_capture(bad.clone());
+        frame(&ctx, &mut app);
+        assert!(app.catalog.get(CUSTOM).is_none() && app.setting.id() == "bed");
+
+        app.page = Page::Scenes;
+        app.import_capture(room.clone());
+        frame(&ctx, &mut app);
+        frame(&ctx, &mut app);
+        assert!(app.setting.id() == CUSTOM && copy.exists());
+        let shown = |app: &App| app.doc.as_ref().and_then(|d| d.scene.setting().def.splats.as_ref().map(|s| s.count()));
+        assert_eq!(shown(&app), Some(1681));
+        // A later import that fails leaves it alone.
+        app.import_capture(bad.clone());
+        frame(&ctx, &mut app);
+        assert!(app.setting.id() == CUSTOM && copy.exists());
+        app.save_camera();
+
+        // It is there at the next start, and the kept scene too.
+        let mut app = start();
+        assert_eq!((app.setting.id(), shown(&app)), (CUSTOM, Some(1681)));
+        // When its copy is gone, CUSTOM can't be chosen, but comes back with the file.
+        std::fs::remove_file(&copy).expect("remove");
+        assert_ne!(start().setting.id(), CUSTOM);
+        std::fs::copy(&room, &copy).expect("copy");
+        assert_eq!(start().setting.id(), CUSTOM);
+
+        // Another one, named by a trainer, takes its place; so does one with the same name from elsewhere.
+        for (folder, kept) in [("a/desk/point_cloud/iteration_7", "desk.ply"), ("b/desk/point_cloud/iteration_7", "desk-2.ply")] {
+            let trained = dir.join(folder);
+            std::fs::create_dir_all(&trained).expect("dir");
+            std::fs::copy(&room, trained.join("point_cloud.ply")).expect("copy");
+            app.import_capture(trained.join("point_cloud.ply"));
+            frame(&ctx, &mut app);
+            let c = app.scenes.active().expect("capture");
+            assert_eq!((c.name.as_str(), c.file.as_str()), ("desk", kept));
+            let files: Vec<_> = std::fs::read_dir(dir.join("config/splats")).expect("splats").flatten().map(|e| e.file_name()).collect();
+            assert_eq!(files, [kept]);
+        }
+        let copy = dir.join("config/splats/desk-2.ply");
+
+        app.remove_capture();
+        assert!(app.catalog.get(CUSTOM).is_none() && app.setting.id() != CUSTOM && !copy.exists() && room.exists());
+        app.save_scenes();
+        assert!(start().catalog.get(CUSTOM).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_camera_and_the_scene_stay() {
         let Ok(rs) = gpu() else { return };
         let dir = std::env::temp_dir().join(format!("layerlens-camera-{}", std::process::id()));
@@ -202,9 +336,9 @@ mod tests {
         app.save_camera();
         assert!(!file.exists());
 
-        let book = app.catalog.get("book").expect("book");
-        assert_ne!(app.setting.id(), "book");
-        app.setting = app.setting.with_def(book);
+        let studio = app.catalog.get("studio").expect("studio");
+        assert_ne!(app.setting.id(), "studio");
+        app.setting = app.setting.with_def(studio);
         let lens = &mut app.setting.options_mut().lens;
         (lens.dof, lens.aperture_mm, lens.model, lens.focus) = (false, 7.0, layerlens_render::LensModel::ALL[2], Some([1.0; 3]));
         app.camera.yaw = 0.7;
@@ -214,7 +348,7 @@ mod tests {
         frame(&ctx, &mut app);
         app.save_camera();
         let check = |app: &App| {
-            assert_eq!(app.setting.id(), "book");
+            assert_eq!(app.setting.id(), "studio");
             let l = app.setting.options().lens;
             assert_eq!((l.dof, l.aperture_mm, l.model, l.focus), (false, 7.0, layerlens_render::LensModel::ALL[2], None));
             assert_eq!((app.camera.yaw, app.light.azimuth_deg, app.samples), (0.7, 20.0, 128));
@@ -229,11 +363,11 @@ mod tests {
 
         // A scene file shows its own settings and leaves the kept ones alone.
         let scene =
-            crate::lens::LensScene { setting: crate::lens::LensSetting { kind: Some("studio".into()), ..Default::default() }, ..Default::default() };
+            crate::lens::LensScene { setting: crate::lens::LensSetting { kind: Some("bed".into()), ..Default::default() }, ..Default::default() };
         let lens = dir.join("scene.lens");
         crate::lens::save(&lens, &scene, &std::fs::read(&print).expect("print")).expect("save");
         load(&mut app, &lens);
-        assert_eq!(app.setting.id(), "studio");
+        assert_eq!(app.setting.id(), "bed");
         app.camera.yaw = 2.0;
         frame(&ctx, &mut app);
         load(&mut app, &print);

@@ -4,11 +4,13 @@
 mod app;
 mod calibrate;
 mod camera;
+mod captures;
 mod cli;
 mod filaments;
 mod jobs;
 mod lens;
 mod load;
+mod scene_page;
 mod scenes;
 mod screenshot;
 mod sim;
@@ -95,6 +97,7 @@ impl eframe::App for GuiApp {
 
     fn on_exit(&mut self) {
         self.app.save_camera();
+        self.app.save_scenes();
     }
 }
 
@@ -124,6 +127,9 @@ fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>, sim: sim::Sim) -> i32 {
             let rs = cc.wgpu_render_state.clone().ok_or("the wgpu renderer is not available")?;
             let mut app = app::App::with_scenes(&cc.egui_ctx, rs, false, &scene_dirs);
             app.sim = sim;
+            if let Some(f) = app::scenes_path() {
+                app.keep_scenes(f);
+            }
             if let Some(f) = app::camera_path() {
                 app.keep_camera(f);
             }

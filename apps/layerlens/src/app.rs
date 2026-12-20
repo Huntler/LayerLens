@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::camera::{Keeper, Kept};
+use crate::captures::{self, CUSTOM, Capture, Scenes};
 use crate::filaments;
 use crate::lens::{self, LensScene};
 use egui::{Align2, Color32, CursorIcon, Frame, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, ViewportCommand};
@@ -12,12 +13,13 @@ use layerlens_egui::SceneView;
 use layerlens_gcode::{self as gcode, HeaderFilaments};
 use layerlens_gcode::{Feature, Toolpaths};
 use layerlens_optics::{self as optics, Filament, Library, Surface};
-use layerlens_render::{self as render, Camera, Catalog, ColorBy, Light, Looks, Scene, Setting, SettingDef, View};
+use layerlens_render::{self as render, Camera, Catalog, ColorBy, Light, Looks, Scene, Setting, SettingDef, Splats, View};
 use layerlens_simulate::config::SimConfig;
 use layerlens_voxel::{self as voxel, Resolution, Volume};
 
 use crate::calibrate::{self, Wizard};
 use crate::jobs::Job;
+use crate::scene_page::{self, Action};
 use crate::sim::{self, Sim};
 use crate::simulator;
 use crate::theme::{self, Icon, Type, m, tok};
@@ -27,6 +29,7 @@ pub enum Page {
     View,
     Filaments,
     Camera,
+    Scenes,
     Simulation,
 }
 
@@ -151,6 +154,10 @@ pub struct App {
     export_started: Option<std::time::Instant>,
     /// Available scenes (built-ins plus scene folders); folders hot-reload while the app runs.
     pub catalog: Catalog,
+    /// The changed values of the scenes and the capture behind CUSTOM.
+    pub scenes: Scenes,
+    /// A capture being read; with its settings when it is a new one.
+    capture: Option<Job<(Option<Capture>, Arc<Splats>)>>,
     last_scene_check: std::time::Instant,
     /// Available looks (built-ins plus look folders); folders hot-reload while the app runs.
     pub looks: Looks,
@@ -230,12 +237,18 @@ pub fn camera_path() -> Option<PathBuf> {
     library_path().map(|p| p.with_file_name("camera.toml"))
 }
 
+/// Where the values of the scenes and the list of captures are kept.
+pub fn scenes_path() -> Option<PathBuf> {
+    library_path().map(|p| p.with_file_name("scenes.toml"))
+}
+
 impl App {
     /// Like [`App::new`], with extra scene folders (`--scenes DIR`) on top of the default search path.
     pub fn with_scenes(ctx: &egui::Context, rs: egui_wgpu::RenderState, headless: bool, scene_dirs: &[PathBuf]) -> App {
         let (catalog, scene_errors) = crate::scenes::load_catalog(scene_dirs);
         let mut app = App::build(ctx, rs, headless);
         app.catalog = catalog;
+        app.scenes.apply(&mut app.catalog);
         app.setting = app.catalog.get("studio").or_else(|| app.catalog.all().first().cloned()).map(Setting::new).unwrap_or_default();
         if let Some(e) = scene_errors.first() {
             app.error("SCENE ERROR", format!("{e}"));
@@ -304,6 +317,8 @@ impl App {
             current_path: None,
             export_started: None,
             catalog: crate::scenes::builtin(),
+            scenes: Scenes::default(),
+            capture: None,
             last_scene_check: std::time::Instant::now(),
             looks: Looks::builtin(),
             look: "clean".into(),
@@ -443,7 +458,7 @@ impl App {
             scene: l.scene,
             lens_path: l.lens_path,
         });
-        self.push_setting(); // the scene was changed while the file loaded
+        self.show_scene(); // the scene was changed while the file loaded
         self.keeper.paused = l.lens.is_some();
         self.keeper.start_from(self.camera_settings());
         self.sv.restart();
@@ -529,6 +544,100 @@ impl App {
             self.apply_kept(&k);
         }
         self.keeper.start_from(self.camera_settings());
+    }
+
+    /// Keeps the values of the scenes and the captures in `file`, and shows the ones it has.
+    pub fn keep_scenes(&mut self, file: PathBuf) {
+        let (scenes, error) = Scenes::open(file);
+        self.scenes = scenes;
+        if let Some(e) = error {
+            self.error("SCENE ERROR", e);
+        }
+        self.scenes.apply(&mut self.catalog);
+        self.show_scene();
+        if let Some(file) = self.scenes.active_file() {
+            self.read_capture(move || Ok((None, Arc::new(captures::read(&file)?))));
+        }
+    }
+
+    /// Imports a capture in the background (or right away when headless) and shows it as the CUSTOM scene.
+    pub fn import_capture(&mut self, file: PathBuf) {
+        match self.scenes.folder() {
+            Some(folder) => self.read_capture(move || captures::fetch(&file, &folder).map(|(c, s)| (Some(c), s))),
+            None => self.error("IMPORT ERROR", "The settings of the scenes can't be saved, so there is no place for the capture.".into()),
+        }
+    }
+
+    fn read_capture(&mut self, work: impl FnOnce() -> Result<(Option<Capture>, Arc<Splats>), String> + Send + 'static) {
+        let label = "READING CAPTURE";
+        self.capture = Some(if self.headless {
+            Job::run_now(label, |_, _| work())
+        } else {
+            let r = self.repaint.clone();
+            Job::spawn(label, move || r(), move |_, _| work())
+        });
+    }
+
+    /// A capture was read: shows it. One that can't be read leaves everything as it is, but CUSTOM can't be chosen.
+    fn finish_capture(&mut self, read: Result<(Option<Capture>, Arc<Splats>), String>) {
+        match read {
+            Ok((Some(new), splats)) => {
+                self.scenes.import(new, splats);
+                self.scenes.apply(&mut self.catalog);
+                self.show_scene();
+                if let Some(def) = self.catalog.get(CUSTOM) {
+                    self.set_scene(def);
+                }
+                self.save_scenes();
+            }
+            Ok((None, splats)) => {
+                self.scenes.splats = Some(splats);
+                self.scenes.refresh(&mut self.catalog, CUSTOM);
+                self.show_scene();
+            }
+            Err(e) => {
+                if self.scenes.splats.is_none() {
+                    self.catalog.remove(CUSTOM);
+                    self.show_scene();
+                    // Not the user's choice, so CUSTOM stays the kept scene.
+                    self.keeper.start_from(self.camera_settings());
+                }
+                self.error("IMPORT ERROR", format!("Couldn't read the capture: {e}."));
+            }
+        }
+        if self.status.0 == StatusKind::Work {
+            self.status = (StatusKind::Ready, "READY".into(), String::new());
+        }
+    }
+
+    /// Forgets the imported capture; CUSTOM can't be chosen any more.
+    pub fn remove_capture(&mut self) {
+        self.scenes.remove_active();
+        self.scenes.apply(&mut self.catalog);
+        self.show_scene();
+        self.save_scenes();
+    }
+
+    /// Shows the current scene as it is in the catalog now, or the first one if it is gone.
+    fn show_scene(&mut self) {
+        match self.catalog.get(self.setting.id()) {
+            Some(def) => {
+                self.setting.def = def;
+                self.push_setting();
+            }
+            None => {
+                if let Some(def) = self.catalog.all().first().cloned() {
+                    self.set_scene(def);
+                }
+            }
+        }
+    }
+
+    /// Writes the values of the scenes if they changed.
+    pub fn save_scenes(&mut self) {
+        if let Err(e) = self.scenes.save() {
+            self.error("ERROR", format!("Couldn't save the settings of the scenes: {e}."));
+        }
     }
 
     /// Writes the kept camera settings if they changed.
@@ -622,10 +731,17 @@ impl App {
                         };
                         self.resolution = v.resolution;
                     }
+                    // The scene may have changed, or its capture been read, while the print was built.
+                    self.last_scene_setting = None;
+                    self.push_setting();
                 }
                 Err(e) if e == "cancelled" => {}
                 Err(e) => self.error("ERROR", format!("Couldn't build the print: {e}.")),
             }
+        }
+        if let Some(r) = self.capture.as_ref().and_then(|j| j.take()) {
+            self.capture = None;
+            self.finish_capture(r);
         }
         if let Some(r) = self.export.as_ref().and_then(|j| j.take()) {
             self.export = None;
@@ -635,6 +751,9 @@ impl App {
                 Err(e) if e == "cancelled" => self.status = (StatusKind::Ready, "RENDER CANCELLED".into(), "Nothing was saved.".into()),
                 Err(e) => self.error("ERROR", format!("Couldn't save the image: {e}.")),
             }
+        }
+        if self.capture.is_some() {
+            self.status = (StatusKind::Work, "READING CAPTURE".into(), String::new());
         }
         for j in [self.load.as_ref().map(|j| j.progress()), self.rebuild.as_ref().map(|j| j.progress()), self.export.as_ref().map(|j| j.progress())]
             .into_iter()
@@ -816,6 +935,7 @@ impl App {
         self.last_scene_check = std::time::Instant::now();
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
         self.save_camera();
+        self.save_scenes();
         self.reload_sim();
         let (changed_looks, look_errors) = self.looks.reload_changed();
         if let Some(e) = look_errors.first() {
@@ -826,6 +946,9 @@ impl App {
         let (changed, errors) = self.catalog.reload_changed();
         if let Some(e) = errors.first() {
             self.error("SCENE ERROR", format!("{e}. Keeping the last version that loaded."));
+        }
+        for id in &changed {
+            self.scenes.loaded(&mut self.catalog, id);
         }
         if changed.iter().any(|id| id == self.setting.id())
             && let Some(def) = self.catalog.get(self.setting.id())
@@ -864,7 +987,7 @@ impl App {
         }
     }
 
-    fn set_scene(&mut self, def: std::sync::Arc<SettingDef>) {
+    pub fn set_scene(&mut self, def: std::sync::Arc<SettingDef>) {
         if self.setting.id() != def.id {
             self.setting = self.setting.with_def(def);
             self.camera = Camera::hero_for(&self.setting.def);
@@ -1009,11 +1132,12 @@ impl App {
                 Page::View => self.left_view(ui),
                 Page::Filaments => self.left_library(ui),
                 Page::Camera => self.left_camera(ui),
+                Page::Scenes => self.left_scenes(ui),
                 Page::Simulation => self.left_simulation(ui),
             }
         });
         egui::CentralPanel::default().frame(Frame::NONE.fill(tok::BG)).show(ui, |ui| match self.page {
-            Page::View | Page::Camera | Page::Simulation => self.main_view(ui),
+            Page::View | Page::Camera | Page::Scenes | Page::Simulation => self.main_view(ui),
             Page::Filaments => self.main_library(ui),
         });
         // Hairlines between header/left/footer.
@@ -1139,11 +1263,11 @@ impl App {
         theme::vrule(ui, x, rect.min.y, rect.max.y);
         x += 20.0;
         // Page cells.
-        let cells_rect = Rect::from_min_size(Pos2::new(x, cy - m::CONTROL_H * 0.5), Vec2::new(420.0, m::CONTROL_H));
+        let cells_rect = Rect::from_min_size(Pos2::new(x, cy - m::CONTROL_H * 0.5), Vec2::new(500.0, m::CONTROL_H));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cells_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        let pages = [Page::View, Page::Filaments, Page::Camera, Page::Simulation];
+        let pages = [Page::View, Page::Filaments, Page::Camera, Page::Scenes, Page::Simulation];
         let sel = pages.iter().position(|p| *p == self.page);
-        if let Some(i) = theme::cells(&mut child, &["VIEW", "FILAMENTS", "CAMERA", "SIMULATION"], sel, false) {
+        if let Some(i) = theme::cells(&mut child, &["VIEW", "FILAMENTS", "CAMERA", "SCENES", "SIMULATION"], sel, false) {
             self.page = pages[i];
         }
         x = child.min_rect().max.x + 20.0;
@@ -1807,7 +1931,7 @@ impl App {
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
         // The eyebrow number follows the last section of the left column.
         let no = match self.page {
-            Page::Camera => "03",
+            Page::Camera | Page::Scenes => "03",
             Page::Simulation => "02",
             _ => "06",
         };
@@ -1821,14 +1945,11 @@ impl App {
         }
         rc.add_space(12.0);
         // Scenes: cells for up to four, a dropdown beyond that (§14.4).
-        let defs: Vec<std::sync::Arc<SettingDef>> = self.catalog.all().to_vec();
-        let ksel = defs.iter().position(|d| d.id == self.setting.id());
-        if defs.len() <= 4 {
-            let labels: Vec<&str> = defs.iter().map(|d| d.label.as_str()).collect();
-            if let Some(i) = theme::cells(&mut rc, &labels, ksel, false) {
-                self.set_scene(defs[i].clone());
-            }
+        if self.catalog.all().len() <= 4 {
+            self.scene_cells(&mut rc, false);
         } else {
+            let defs: Vec<std::sync::Arc<SettingDef>> = self.catalog.all().to_vec();
+            let ksel = defs.iter().position(|d| d.id == self.setting.id());
             let (r, _) = rc.allocate_exact_size(Vec2::new(200.0, m::CONTROL_H), Sense::hover());
             let mut dc = rc.new_child(egui::UiBuilder::new().max_rect(r));
             let mut cur = ksel.unwrap_or(0);
@@ -1899,6 +2020,58 @@ impl App {
         let hint = "DRAG ORBITS · SHIFT-DRAG MOVES THE LIGHT · RIGHT-DRAG PANS · SCROLL ZOOMS · ALT-CLICK FOCUSES · DOUBLE-CLICK RESETS";
         let hint = theme::truncated(ui, hint, Type::Hud, full.width());
         theme::text_at(ui, Pos2::new(full.min.x, full.max.y - hint_h * 0.5 + 4.0), Align2::LEFT_CENTER, &hint, Type::Hud, tok::FAINT);
+    }
+
+    /// The scenes to choose from; CUSTOM is greyed out until a capture is imported.
+    fn scene_cells(&mut self, ui: &mut Ui, fill: bool) {
+        let defs: Vec<Arc<SettingDef>> = self.catalog.all().to_vec();
+        let mut labels: Vec<&str> = defs.iter().map(|d| d.label.as_str()).collect();
+        let mut off = None;
+        if self.catalog.get(CUSTOM).is_none() {
+            off = Some((labels.len(), "Import a capture on the SCENES page first"));
+            labels.push("CUSTOM");
+        }
+        let sel = defs.iter().position(|d| d.id == self.setting.id());
+        if let Some(i) = theme::cells_off(ui, &labels, sel, fill, off) {
+            self.set_scene(defs[i].clone());
+        }
+    }
+
+    // ---------------------------------------------------------------- scenes page
+
+    fn left_scenes(&mut self, ui: &mut Ui) {
+        let mut action = None;
+        scene_page::column(ui, "left_scenes", |ui| {
+            ui.add_space(18.0);
+            theme::eyebrow(ui, "01", "SCENE");
+            ui.add_space(4.0);
+            if self.catalog.all().len() <= 4 {
+                self.scene_cells(ui, true);
+            } else {
+                theme::readout(ui, "SCENE", self.setting.label(), tok::INK);
+            }
+            let id = self.setting.id().to_string();
+            action = scene_page::values(ui, &mut self.scenes, &id, &self.setting.def.manifest);
+            self.section_end(ui);
+            ui.add_space(18.0);
+            theme::eyebrow(ui, "02", "CUSTOM");
+            ui.add_space(4.0);
+            action = scene_page::capture(ui, &mut self.scenes, id == CUSTOM, self.capture.is_some()).or(action);
+            self.section_end(ui);
+        });
+        match action {
+            Some(Action::Changed) => {
+                self.scenes.refresh(&mut self.catalog, &self.setting.def.id);
+                self.show_scene();
+            }
+            Some(Action::Import) if !self.headless => {
+                if let Some(file) = rfd::FileDialog::new().add_filter("Captures", &["fbx", "ply"]).pick_file() {
+                    self.import_capture(file);
+                }
+            }
+            Some(Action::Remove) => self.remove_capture(),
+            _ => {}
+        }
     }
 
     fn layer_rail(&mut self, ui: &mut Ui, rect: Rect) {

@@ -11,13 +11,15 @@ use layerlens_optics::{self as optics, Library};
 use layerlens_render::{self as render, Camera, Light, Setting};
 use layerlens_voxel::{self as voxel, Resolution};
 
+use crate::captures::{CUSTOM, Scenes};
+
 pub const USAGE: &str = "\
 layerlens [FILE] [--scenes DIR] [--sim CONFIG.json] [--no-sim]
     open the GUI (optionally with a .gcode, .gcode.3mf or .lens file)
 
 layerlens render <in.gcode|in.gcode.3mf|in.lens> --out shot.png
     [--size 2048x2048] [--samples 512] [--no-denoise] [--no-adaptive]
-    [--setting studio|book|bed|<scene id>] [--scenes DIR] [--camera YAW,PITCH,ZOOM[,PANX,PANY]] [--light AZ,EL]
+    [--setting studio|bed|custom|<scene id>] [--scenes DIR] [--camera YAW,PITCH,ZOOM[,PANX,PANY]] [--light AZ,EL]
     [--resolution draft|standard|hero|<mm>] [--rotate DEG] [--max-layer N] [--hide wipe-tower,skirt,support]
     [--filament T0=#RRGGBB:TD[:matte|basic|silk|translucent]] ...
     [--sim CONFIG.json] [--no-sim]
@@ -27,7 +29,7 @@ layerlens render <in.gcode|in.gcode.3mf|in.lens> --out shot.png
 layerlens scenes [--json] [--scenes DIR]   list scenes and compile each (validates scene folders)
 layerlens looks [--json] [--looks DIR]     list post-processing looks (validates look files)
 layerlens info <file> [--json]       layers, tools, colours, features, bounds, memory estimate
-layerlens screenshot [file] --out ui.png [--size WxH] [--page view|filaments|camera|simulation|calibrate] [--step N] [--advanced] [--scale S] [--saving]
+layerlens screenshot [file] --out ui.png [--size WxH] [--page view|filaments|camera|scenes|simulation|calibrate] [--setting ID] [--step N] [--advanced] [--scale S] [--saving]
     [--sim CONFIG.json] [--no-sim]
 
 Exit codes: 0 success, 1 bad input, 2 GPU unavailable, 3 out of budget at Draft.";
@@ -214,7 +216,8 @@ pub fn render(a: &[String]) -> i32 {
             return EXIT_INPUT;
         }
     }
-    let (catalog, scene_errors) = crate::scenes::load_catalog(&scene_dirs(&args));
+    let (mut catalog, scene_errors) = crate::scenes::load_catalog(&scene_dirs(&args));
+    let mut captures = kept_scenes(&mut catalog);
     for e in &scene_errors {
         eprintln!("{e}");
     }
@@ -235,6 +238,14 @@ pub fn render(a: &[String]) -> i32 {
                 return EXIT_INPUT;
             }
         }
+    }
+    // Only now, because reading a capture takes a while.
+    if setting.id() == CUSTOM {
+        if let Err(e) = captures.load_active(&mut catalog) {
+            eprintln!("Couldn't read the capture: {e}.");
+            return EXIT_INPUT;
+        }
+        setting.def = catalog.get(CUSTOM).unwrap_or(setting.def);
     }
     if let Some(l) = args.get("--lens") {
         match render::LensModel::parse(l) {
@@ -519,6 +530,16 @@ pub fn looks(a: &[String]) -> i32 {
     if errors.is_empty() { EXIT_OK } else { EXIT_INPUT }
 }
 
+/// Puts what the SCENES page changed into `catalog`.
+fn kept_scenes(catalog: &mut render::Catalog) -> Scenes {
+    let (mut scenes, error) = crate::app::scenes_path().map(Scenes::open).unwrap_or_default();
+    if let Some(e) = error {
+        eprintln!("{e}");
+    }
+    scenes.apply(catalog);
+    scenes
+}
+
 /// Scene folders given with `--scenes DIR` (repeatable).
 fn scene_dirs(args: &Args) -> Vec<PathBuf> {
     args.all("--scenes").into_iter().map(PathBuf::from).collect()
@@ -528,7 +549,8 @@ fn scene_dirs(args: &Args) -> Vec<PathBuf> {
 /// for scene authors). Exit code 1 when any scene fails.
 pub fn scenes(a: &[String]) -> i32 {
     let args = Args::parse(a);
-    let (catalog, mut errors) = crate::scenes::load_catalog(&scene_dirs(&args));
+    let (mut catalog, mut errors) = crate::scenes::load_catalog(&scene_dirs(&args));
+    kept_scenes(&mut catalog);
     let gpu = render::headless_device();
     let mut rows = Vec::new();
     for d in catalog.all() {
@@ -704,6 +726,7 @@ pub fn screenshot(a: &[String]) -> i32 {
     let page = match args.get("--page").unwrap_or("view") {
         "filaments" => crate::app::Page::Filaments,
         "camera" => crate::app::Page::Camera,
+        "scenes" => crate::app::Page::Scenes,
         "simulation" | "simulator" | "calibrate" => crate::app::Page::Simulation,
         _ => crate::app::Page::View,
     };
@@ -715,7 +738,17 @@ pub fn screenshot(a: &[String]) -> i32 {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let shot = crate::screenshot::Shot { size, page, calibrating, step, advanced: args.has("--advanced"), scale, saving: args.has("--saving"), sim };
+    let shot = crate::screenshot::Shot {
+        size,
+        page,
+        setting: args.get("--setting").map(str::to_string),
+        calibrating,
+        step,
+        advanced: args.has("--advanced"),
+        scale,
+        saving: args.has("--saving"),
+        sim,
+    };
     match crate::screenshot::take(file, &out, shot) {
         Ok(()) => {
             eprintln!("SAVED {}", out.display());
