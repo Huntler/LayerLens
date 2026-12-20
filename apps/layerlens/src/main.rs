@@ -3,6 +3,7 @@
 
 mod app;
 mod calibrate;
+mod camera;
 mod cli;
 mod jobs;
 mod lens;
@@ -90,6 +91,10 @@ impl eframe::App for GuiApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.app.ui(ui);
     }
+
+    fn on_exit(&mut self) {
+        self.app.save_camera();
+    }
 }
 
 fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>, sim: sim::Sim) -> i32 {
@@ -118,6 +123,9 @@ fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>, sim: sim::Sim) -> i32 {
             let rs = cc.wgpu_render_state.clone().ok_or("the wgpu renderer is not available")?;
             let mut app = app::App::with_scenes(&cc.egui_ctx, rs, false, &scene_dirs);
             app.sim = sim;
+            if let Some(f) = app::camera_path() {
+                app.keep_camera(f);
+            }
             if let Some(f) = file {
                 app.open(f, None);
             }

@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::camera::{Keeper, Kept};
 use crate::lens::{self, LensScene};
 use egui::{Align2, Color32, CursorIcon, Frame, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, ViewportCommand};
 use layerlens_egui::SceneView;
@@ -153,6 +154,8 @@ pub struct App {
     pub look: String,
     /// Look strength, 0–1.
     pub look_strength: f32,
+    /// Keeps the camera settings and the scene for the next print and the next start.
+    keeper: Keeper,
 }
 
 fn fmt_count(n: u64) -> String {
@@ -191,6 +194,11 @@ pub fn library_path() -> Option<PathBuf> {
 /// The simulation config the SIMULATION page edits when `--sim` names no other.
 pub fn simulation_path() -> Option<PathBuf> {
     library_path().map(|p| p.with_file_name("simulation.json"))
+}
+
+/// Where the camera settings and the scene are kept.
+pub fn camera_path() -> Option<PathBuf> {
+    library_path().map(|p| p.with_file_name("camera.toml"))
 }
 
 impl App {
@@ -270,6 +278,7 @@ impl App {
             looks: Looks::builtin(),
             look: "clean".into(),
             look_strength: 1.0,
+            keeper: Keeper::default(),
         }
     }
 
@@ -295,6 +304,7 @@ impl App {
         let library = self.library.clone();
         let resolution = self.resolution;
         let catalog = self.catalog.clone();
+        let kept = self.keeper.kept.clone();
         let sim = self.sim.active();
         // Opening the same file again (another plate, say) keeps what was changed since, and `--sim` goes first.
         let keep_sim = rotation_z.is_some() || self.sim.asked;
@@ -314,6 +324,8 @@ impl App {
                 filaments = s.filaments(&filaments);
                 setting = s.setting(setting, &catalog);
                 res = s.resolution().unwrap_or(res);
+            } else if let Some(k) = &kept {
+                setting = k.scene.setting(setting, &catalog);
             }
             let rotation_z = lens::normalize_deg(rotation_z.or(l.scene.as_ref().map(|s| s.rotation_z_deg())).unwrap_or(0.0));
             let lens_sim = if keep_sim { None } else { l.scene.as_ref().and_then(LensScene::simulation) };
@@ -361,6 +373,7 @@ impl App {
         let mut view = View::default();
         view.set_hidden(Feature::WipeTower, true);
         view.set_hidden(Feature::SkirtBrim, true);
+        let scene_setting = l.setting.clone();
         self.setting = l.setting;
         self.resolution = l.resolution;
         self.rotation_z = l.rotation_z;
@@ -373,38 +386,13 @@ impl App {
         self.light = Light::default();
         if let Some(s) = &l.lens {
             view = s.view();
-            self.camera = s.camera(self.camera);
-            self.light = s.light();
-            if let (Some(w), Some(h)) = (s.output.width, s.output.height) {
-                self.output = match (w, h) {
-                    (1080, 1080) => OutputSize::S1080,
-                    (2048, 2048) => OutputSize::S2048,
-                    (4096, 4096) => OutputSize::S4096,
-                    _ => OutputSize::View,
-                };
-            }
-            if let Some(sp) = s.output.samples {
-                self.samples = sp.clamp(64, 2048);
-            }
-            if let Some(d) = s.output.denoise {
-                self.denoise = d;
-            }
-            if let Some(a) = s.output.adaptive {
-                self.adaptive = a;
-            }
-            if let Some((id, strength)) = s.look() {
-                match self.looks.get(&id) {
-                    Some(def) => {
-                        self.look = def.id.clone();
-                        self.look_strength = strength;
-                    }
-                    None => log::warn!("the scene file asks for look {id:?}, which isn't installed; keeping {}", self.look),
-                }
-            }
+            self.apply_look(s);
+        } else if let Some(k) = self.keeper.kept.clone() {
+            self.apply_kept(&k);
         }
         self.view = view;
         l.scene.set_view(view);
-        self.last_scene_setting = Some(self.setting.clone());
+        self.last_scene_setting = Some(scene_setting);
         let warn = l.paths.report.warnings.len();
         let ready = match &l.volume.downgrade {
             Some(msg) => (StatusKind::Error, "AUTO-DOWNGRADED".to_string(), msg.clone()),
@@ -424,6 +412,9 @@ impl App {
             scene: l.scene,
             lens_path: l.lens_path,
         });
+        self.push_setting(); // the scene was changed while the file loaded
+        self.keeper.paused = l.lens.is_some();
+        self.keeper.start_from(self.camera_settings());
         self.sv.restart();
         if let Some(sim) = l.lens_sim {
             self.sim = sim;
@@ -431,6 +422,88 @@ impl App {
         }
         if l.sim != self.sim.active() {
             self.rebuild_volume(); // the simulation was changed while the file loaded
+        }
+    }
+
+    /// Applies the camera, light, image and look a scene file or the kept settings ask for.
+    fn apply_look(&mut self, s: &LensScene) {
+        self.camera = s.camera(self.camera);
+        self.light = s.light();
+        if let (Some(w), Some(h)) = (s.output.width, s.output.height) {
+            self.output = match (w, h) {
+                (1080, 1080) => OutputSize::S1080,
+                (2048, 2048) => OutputSize::S2048,
+                (4096, 4096) => OutputSize::S4096,
+                _ => OutputSize::View,
+            };
+        }
+        if let Some(sp) = s.output.samples {
+            self.samples = sp.clamp(64, 2048);
+        }
+        if let Some(d) = s.output.denoise {
+            self.denoise = d;
+        }
+        if let Some(a) = s.output.adaptive {
+            self.adaptive = a;
+        }
+        if let Some((id, strength)) = s.look() {
+            match self.looks.get(&id) {
+                Some(def) => {
+                    self.look = def.id.clone();
+                    self.look_strength = strength;
+                }
+                None => log::warn!("the scene file asks for look {id:?}, which isn't installed; keeping {}", self.look),
+            }
+        }
+    }
+
+    /// Shows the kept camera settings and scene.
+    fn apply_kept(&mut self, k: &Kept) {
+        self.setting = k.scene.setting(self.setting.clone(), &self.catalog);
+        self.apply_look(&k.scene);
+        self.png_meta = k.png_metadata.unwrap_or(self.png_meta);
+        self.preview_fast = k.fast_preview.unwrap_or(self.preview_fast);
+    }
+
+    /// The camera settings and the scene as they are now, without what belongs to the print: its plate and the picked
+    /// focus point.
+    fn camera_settings(&self) -> Kept {
+        // The size of the view is the window's, so it is written as 0.
+        let [w, h] = if self.output == OutputSize::View { [0, 0] } else { self.output_size() };
+        Kept {
+            png_metadata: Some(self.png_meta),
+            fast_preview: Some(self.preview_fast),
+            scene: LensScene {
+                setting: lens::LensSetting { focus: None, plate: None, ..lens::LensSetting::of(&self.setting) },
+                camera: lens::LensCamera::of(&self.camera),
+                light: lens::LensLight::of(&self.light),
+                output: lens::LensOutput {
+                    width: Some(w),
+                    height: Some(h),
+                    samples: Some(self.samples),
+                    denoise: Some(self.denoise),
+                    adaptive: Some(self.adaptive),
+                    look: Some(self.look.clone()),
+                    look_strength: Some(self.look_strength),
+                },
+                ..Default::default()
+            },
+        }
+    }
+
+    /// Keeps the camera settings and the scene in `file`, and shows the ones it has.
+    pub fn keep_camera(&mut self, file: PathBuf) {
+        self.keeper = Keeper::open(file);
+        if let Some(k) = self.keeper.kept.clone() {
+            self.apply_kept(&k);
+        }
+        self.keeper.start_from(self.camera_settings());
+    }
+
+    /// Writes the kept camera settings if they changed.
+    pub fn save_camera(&mut self) {
+        if let Err(e) = self.keeper.save() {
+            self.error("ERROR", format!("Couldn't save the camera settings: {e}."));
         }
     }
 
@@ -711,6 +784,7 @@ impl App {
         }
         self.last_scene_check = std::time::Instant::now();
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        self.save_camera();
         self.reload_sim();
         let (changed_looks, look_errors) = self.looks.reload_changed();
         if let Some(e) = look_errors.first() {
@@ -831,6 +905,7 @@ impl App {
         if !self.is_mac && !maximized && !self.headless {
             self.resize_band(ui, screen);
         }
+        self.keeper.note(self.camera_settings());
     }
 
     fn input(&mut self, ctx: &egui::Context) {

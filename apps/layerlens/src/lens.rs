@@ -423,7 +423,6 @@ impl LensScene {
 
     /// Records the full state.
     pub fn capture(state: &CaptureState<'_>) -> LensScene {
-        let o = state.setting.options();
         LensScene {
             source: Source { file: Some(state.source_name.to_string()), plate: state.plate },
             filament: state
@@ -457,27 +456,9 @@ impl LensScene {
                     .into(),
                 ),
             },
-            setting: LensSetting {
-                kind: Some(state.setting.id().to_string()),
-                plate: Some(o.plate.label().to_lowercase()),
-                dof: Some(o.lens.dof),
-                aperture: Some(o.lens.aperture_mm),
-                vignette: Some(o.lens.vignette),
-                vignette_strength: Some(o.lens.vignette_strength),
-                backlit: Some(o.backlit),
-                reflections: Some(o.reflections),
-                imperfections: Some(o.imperfections),
-                focus: o.lens.focus,
-                focus_shift: Some(o.lens.focus_shift_mm),
-                lens: Some(o.lens.model.label().to_lowercase().replace(' ', "")),
-            },
-            camera: LensCamera {
-                yaw: Some(state.camera.yaw),
-                pitch: Some(state.camera.pitch),
-                zoom: Some(state.camera.zoom),
-                pan: Some(state.camera.pan),
-            },
-            light: LensLight { azimuth: Some(state.light.azimuth_deg), elevation: Some(state.light.elevation_deg) },
+            setting: LensSetting::of(&state.setting),
+            camera: LensCamera::of(&state.camera),
+            light: LensLight::of(&state.light),
             output: LensOutput {
                 width: Some(state.output[0]),
                 height: Some(state.output[1]),
@@ -489,6 +470,41 @@ impl LensScene {
             },
             simulation: LensSimulation { on: Some(state.sim.is_on()), config: Some(state.sim.config.to_json()) },
         }
+    }
+}
+
+impl LensSetting {
+    /// Records a setting.
+    pub fn of(setting: &render::Setting) -> LensSetting {
+        let o = setting.options();
+        LensSetting {
+            kind: Some(setting.id().to_string()),
+            plate: Some(o.plate.label().to_lowercase()),
+            dof: Some(o.lens.dof),
+            aperture: Some(o.lens.aperture_mm),
+            vignette: Some(o.lens.vignette),
+            vignette_strength: Some(o.lens.vignette_strength),
+            backlit: Some(o.backlit),
+            reflections: Some(o.reflections),
+            imperfections: Some(o.imperfections),
+            focus: o.lens.focus,
+            focus_shift: Some(o.lens.focus_shift_mm),
+            lens: Some(o.lens.model.label().to_lowercase().replace(' ', "")),
+        }
+    }
+}
+
+impl LensCamera {
+    /// Records a camera.
+    pub fn of(c: &render::Camera) -> LensCamera {
+        LensCamera { yaw: Some(c.yaw), pitch: Some(c.pitch), zoom: Some(c.zoom), pan: Some(c.pan) }
+    }
+}
+
+impl LensLight {
+    /// Records a light.
+    pub fn of(l: &render::Light) -> LensLight {
+        LensLight { azimuth: Some(l.azimuth_deg), elevation: Some(l.elevation_deg) }
     }
 }
 

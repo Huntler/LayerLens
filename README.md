@@ -42,6 +42,10 @@ The SIMULATION page (window header) holds the settings of the print simulation. 
 given with `--sim`, or to `simulation.json` in the config folder, and the print follows when a slider is released. The
 file also remembers whether the simulation is on.
 
+The scene, the view, the light and everything on the CAMERA page stay for the next print and the next start
+(`camera.toml` in the config folder). Only a picked focus point and the bed plate start anew with each print. A `.lens`
+file shows its own settings and leaves the kept ones alone.
+
 The CALIBRATE button on the SIMULATION page matches the simulation to your printer: print the 3D printer test, compare
 it with the sample pictures step by step, and apply the result to the same config. The samples and their settings are
 in `assets/calibration`: `steps.toml` describes the steps, and `render.py` renders the pictures again after the

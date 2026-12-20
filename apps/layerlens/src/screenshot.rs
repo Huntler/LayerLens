@@ -166,3 +166,78 @@ pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, S
     let img = layerlens_render::Image { width: px[0], height: px[1], pixels, metadata: Vec::new() };
     img.save_png(out).map_err(|e| (EXIT_INPUT, e.to_string()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One frame of the app.
+    fn frame(ctx: &egui::Context, app: &mut App) {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1200.0, 700.0));
+        let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| app.ui(ui));
+    }
+
+    #[test]
+    fn the_camera_and_the_scene_stay() {
+        let Ok(rs) = gpu() else { return };
+        let dir = std::env::temp_dir().join(format!("layerlens-camera-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let (file, print) = (dir.join("camera.toml"), dir.join("print.gcode"));
+        std::fs::write(&print, layerlens_gcode::synth::cylinder(20.0, 30.0, [50.0, 50.0])).expect("print");
+        let ctx = egui::Context::default();
+        let start = || {
+            let mut app = App::with_scenes(&ctx, rs.clone(), true, &[]);
+            app.keep_camera(file.clone());
+            app
+        };
+        let load = |app: &mut App, path: &Path| {
+            app.open(path.to_path_buf(), None);
+            frame(&ctx, app);
+            assert!(app.doc.is_some());
+        };
+
+        // Without a change nothing is kept, and the app picks the scene.
+        let mut app = start();
+        load(&mut app, &print);
+        app.save_camera();
+        assert!(!file.exists());
+
+        let book = app.catalog.get("book").expect("book");
+        assert_ne!(app.setting.id(), "book");
+        app.setting = app.setting.with_def(book);
+        let lens = &mut app.setting.options_mut().lens;
+        (lens.dof, lens.aperture_mm, lens.model, lens.focus) = (false, 7.0, layerlens_render::LensModel::ALL[2], Some([1.0; 3]));
+        app.camera.yaw = 0.7;
+        app.light.azimuth_deg = 20.0;
+        app.samples = 128;
+        app.output = crate::app::OutputSize::View;
+        frame(&ctx, &mut app);
+        app.save_camera();
+        let check = |app: &App| {
+            assert_eq!(app.setting.id(), "book");
+            let l = app.setting.options().lens;
+            assert_eq!((l.dof, l.aperture_mm, l.model, l.focus), (false, 7.0, layerlens_render::LensModel::ALL[2], None));
+            assert_eq!((app.camera.yaw, app.light.azimuth_deg, app.samples), (0.7, 20.0, 128));
+            assert!(app.output == crate::app::OutputSize::View);
+        };
+        load(&mut app, &print);
+        check(&app);
+        let mut app = start();
+        check(&app);
+        load(&mut app, &print);
+        check(&app);
+
+        // A scene file shows its own settings and leaves the kept ones alone.
+        let scene =
+            crate::lens::LensScene { setting: crate::lens::LensSetting { kind: Some("studio".into()), ..Default::default() }, ..Default::default() };
+        let lens = dir.join("scene.lens");
+        crate::lens::save(&lens, &scene, &std::fs::read(&print).expect("print")).expect("save");
+        load(&mut app, &lens);
+        assert_eq!(app.setting.id(), "studio");
+        app.camera.yaw = 2.0;
+        frame(&ctx, &mut app);
+        load(&mut app, &print);
+        check(&app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
