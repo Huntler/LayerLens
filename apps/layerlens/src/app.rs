@@ -148,7 +148,7 @@ pub struct App {
     pub output: OutputSize,
     pub samples: u32,
     pub denoise: bool,
-    /// Adaptive sampling: 8 × 8 tiles whose luminance has converged stop tracing (PERFORMANCE.md item 4).
+    /// Adaptive sampling: 8 × 8 tiles whose luminance has converged stop tracing.
     pub adaptive: bool,
     png_meta: bool,
     /// Stop the viewport's path tracing at PREVIEW_FAST_SPP samples (for quick testing).

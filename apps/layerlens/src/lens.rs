@@ -157,7 +157,7 @@ pub struct LensOutput {
     pub samples: Option<u32>,
     /// Denoise.
     pub denoise: Option<bool>,
-    /// Adaptive sampling: converged tiles stop tracing (PERFORMANCE.md item 4).
+    /// Adaptive sampling: converged tiles stop tracing.
     pub adaptive: Option<bool>,
     /// Post-processing look: a file name in `looks/` ("clean", "phone", or your own).
     pub look: Option<String>,
