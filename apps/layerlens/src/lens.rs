@@ -36,6 +36,9 @@ pub struct Source {
     pub file: Option<String>,
     /// Plate of a `.gcode.3mf`.
     pub plate: Option<u32>,
+    /// Show the project's assembly instead of the plate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assembly: Option<bool>,
 }
 
 /// One `[[filament]]`.
@@ -424,7 +427,7 @@ impl LensScene {
     /// Records the full state.
     pub fn capture(state: &CaptureState<'_>) -> LensScene {
         LensScene {
-            source: Source { file: Some(state.source_name.to_string()), plate: state.plate },
+            source: Source { file: Some(state.source_name.to_string()), plate: state.plate, assembly: state.assembly.then_some(true) },
             filament: state
                 .filaments
                 .iter()
@@ -512,6 +515,8 @@ impl LensLight {
 pub struct CaptureState<'a> {
     /// Source file name.
     pub source_name: &'a str,
+    /// The assembly is shown instead of the plate.
+    pub assembly: bool,
     /// Plate.
     pub plate: Option<u32>,
     /// Filaments.

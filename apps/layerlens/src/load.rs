@@ -1,5 +1,7 @@
 //! Opening `.gcode`, `.gcode.3mf` and `.lens` files.
 
+use std::sync::Arc;
+
 use layerlens_gcode as gcode;
 
 use crate::lens;
@@ -37,6 +39,8 @@ pub struct Loaded {
     pub plates: Vec<u32>,
     /// The plate that was read.
     pub plate: Option<u32>,
+    /// How the printed objects go together, when the project says so.
+    pub assembly: Option<Arc<gcode::Assembly>>,
 }
 
 /// Reads a `.gcode`, `.gcode.3mf` or `.lens` file. `plate` selects a plate of a `.gcode.3mf` (default: the first).
@@ -72,11 +76,16 @@ pub fn load_bytes(
         let plates = gcode::plates_3mf(&bytes)?;
         let p = plate.filter(|p| plates.contains(p)).or(plates.first().copied()).ok_or(gcode::Error::PlateNotFound(1))?;
         let paths = gcode::read_3mf(&bytes, p, opts, progress, cancel)?;
-        return Ok(Loaded { paths, scene: None, source: bytes, source_name: name.to_string(), plates, plate: Some(p) });
+        let assembly = gcode::assembly_3mf(&bytes).unwrap_or_else(|e| {
+            log::warn!("{name}: the assembly can't be read: {e}");
+            None
+        });
+        let assembly = assembly.map(Arc::new);
+        return Ok(Loaded { paths, scene: None, source: bytes, source_name: name.to_string(), plates, plate: Some(p), assembly });
     }
     if bytes.starts_with(b"GCDE") {
         return Err(gcode::Error::Unsupported(".bgcode (Prusa binary G-code) is not supported yet".into()).into());
     }
     let paths = gcode::read_bytes(&bytes, opts, progress, cancel)?;
-    Ok(Loaded { paths, scene: None, source: bytes, source_name: name.to_string(), plates: Vec::new(), plate: None })
+    Ok(Loaded { paths, scene: None, source: bytes, source_name: name.to_string(), plates: Vec::new(), plate: None, assembly: None })
 }

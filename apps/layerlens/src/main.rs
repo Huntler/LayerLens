@@ -2,6 +2,7 @@
 #![allow(missing_docs)]
 
 mod app;
+mod assembly;
 mod calibrate;
 mod camera;
 mod cli;

@@ -43,11 +43,13 @@ pub struct Shot {
     pub scale: f32,
     /// While an export runs.
     pub saving: bool,
+    /// The assembly instead of the plate.
+    pub assembly: bool,
     pub sim: Sim,
 }
 
 pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, String)> {
-    let Shot { size, page, calibrating, step, advanced, scale, saving, sim } = shot;
+    let Shot { size, page, calibrating, step, advanced, scale, saving, assembly, sim } = shot;
     let rs = gpu().map_err(|e| (EXIT_GPU, format!("No usable GPU: {e}.")))?;
     let ctx = egui::Context::default();
     let mut app = App::with_scenes(&ctx, rs.clone(), true, &[]);
@@ -69,12 +71,19 @@ pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, S
     let px = [((size[0] as f32) * ppp) as u32, ((size[1] as f32) * ppp) as u32];
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(size[0] as f32, size[1] as f32));
     let mut output = None;
-    let t0 = std::time::Instant::now();
+    let mut t0 = std::time::Instant::now();
     // Run frames until the viewport has converged (or a time limit), so the screenshot shows a finished render.
     for frame in 0..400 {
         let mut input = egui::RawInput { screen_rect: Some(screen), time: Some(frame as f64 / 60.0 + 10.0), ..Default::default() };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
         let out_frame = ctx.run_ui(input, |ui| app.ui(ui));
+        if assembly && frame == 0 {
+            app.show_assembly(true);
+            if !app.assembly.shown {
+                return Err((EXIT_INPUT, "The file has no assembly.".into()));
+            }
+            t0 = std::time::Instant::now(); // the limit is for the picture
+        }
         if saving && frame == 2 {
             // Start a real export to a scratch file and capture the UI while it runs.
             app.start_export(std::env::temp_dir().join("layerlens-screenshot-export.png"));
@@ -175,6 +184,51 @@ mod tests {
     fn frame(ctx: &egui::Context, app: &mut App) {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1200.0, 700.0));
         let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| app.ui(ui));
+    }
+
+    #[test]
+    fn plates_and_assembly_switch() {
+        let Ok(rs) = gpu() else { return };
+        let dir = std::env::temp_dir().join(format!("layerlens-assembly-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let (file, other) = (dir.join("two.gcode.3mf"), dir.join("print.gcode"));
+        std::fs::write(&file, crate::assembly::tests::project()).expect("project");
+        std::fs::write(&other, layerlens_gcode::synth::cylinder(20.0, 3.0, [50.0, 50.0])).expect("print");
+        let ctx = egui::Context::default();
+        let mut app = App::with_scenes(&ctx, rs, true, &[]);
+        let shown = |app: &App| app.shown_scene().expect("a scene").id();
+        app.open(file.clone(), None);
+        frame(&ctx, &mut app);
+        let plate = shown(&app);
+        app.camera.yaw = 0.9;
+
+        app.show_assembly(true);
+        frame(&ctx, &mut app);
+        let assembly = shown(&app);
+        assert!(app.shown_scene().is_some_and(|s| s.is_assembly()) && app.assembly.job.is_none());
+        assert_ne!(app.camera.yaw, 0.9);
+        // There and back: nothing is built again, and each view keeps its camera.
+        app.show_assembly(false);
+        assert_eq!((shown(&app), app.camera.yaw), (plate, 0.9));
+        app.open(file, Some(2));
+        frame(&ctx, &mut app);
+        assert_eq!(app.doc.as_ref().and_then(|d| d.plate), Some(2));
+        app.show_assembly(true);
+        frame(&ctx, &mut app);
+        assert_eq!(shown(&app), assembly, "another plate keeps the assembly");
+        // Another simulation needs another assembly.
+        app.sim.switch(!app.sim.is_on());
+        app.show_assembly(false);
+        app.show_assembly(true);
+        frame(&ctx, &mut app);
+        assert_ne!(shown(&app), assembly);
+        // A file without one goes back to the plate.
+        app.open(other, None);
+        frame(&ctx, &mut app);
+        assert!(!app.assembly.shown);
+        app.show_assembly(true);
+        assert!(!app.assembly.shown && app.shown_scene().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

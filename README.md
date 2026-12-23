@@ -33,7 +33,13 @@ layerlens screenshot ../layerlens-engine/demo_assets/benchy-medium.gcode.3mf --o
 
 GUI: drag orbits, Shift-drag moves the light, right/middle-drag pans, scroll zooms, double-click resets, Alt-click (or PICK IN VIEW)
 focuses. ⌘/Ctrl+O open, ⌘/Ctrl+S save scene (`.lens`), ⌘/Ctrl+⇧+S save as, ⌘/Ctrl+E save image, `1`…`9`
-scene, `[` `]` layers (LAYERS tab), Home hero camera.
+scene, `[` `]` layers (LAYERS tab), `A` assembly, Home hero camera.
+
+A sliced project with several plates has two views, switched with PLATES / ASSEMBLY above the picture or with `A`. PLATES
+shows one plate as it is printed. ASSEMBLY prints every plate with the same simulation, one after the other, takes the
+objects off it and puts them together the way the slicer's assembly view has them; the parts appear as they are
+finished. Wipe towers, skirts, supports and strings are left out, and a part has its filament's own colour: nothing
+shines through thin layers there. On the command line: `layerlens render project.gcode.3mf --assembly --out all.png`.
 
 The CAMERA page (window header) holds the lens and focal length, depth of field, what is in focus and the vignette,
 and with them the image size, the look and the samples of the saved image.

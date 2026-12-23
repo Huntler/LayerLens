@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::assembly;
 use crate::camera::{Keeper, Kept};
 use crate::filaments;
 use crate::lens::{self, LensScene};
@@ -70,6 +71,8 @@ pub struct Doc {
     pub volume: Arc<Volume>,
     pub scene: Scene,
     pub lens_path: Option<PathBuf>,
+    /// How the printed objects go together, when the project says so.
+    pub assembly: Option<Arc<gcode::Assembly>>,
 }
 
 pub struct Loaded {
@@ -91,6 +94,7 @@ pub struct Loaded {
     sim: Option<SimConfig>,
     /// The simulation a `.lens` scene asks for.
     lens_sim: Option<Sim>,
+    assembly: Option<Arc<gcode::Assembly>>,
 }
 
 /// A rebuilt volume: the rotated toolpaths, their rotation in degrees, the volume and its scene.
@@ -107,6 +111,10 @@ pub struct App {
     /// The latest picture of the print that `rebuild` simulates.
     growing: Arc<std::sync::Mutex<Option<Scene>>>,
     export: Option<Job<PathBuf>>,
+    /// The printed parts of the project put together.
+    pub assembly: assembly::State,
+    /// The camera of the view that is not shown: the plate's or the assembly's.
+    other_camera: Option<Camera>,
     status: (StatusKind, String, String),
     pub camera: Camera,
     pub light: Light,
@@ -270,6 +278,8 @@ impl App {
             rebuild: None,
             growing: Arc::default(),
             export: None,
+            assembly: assembly::State::default(),
+            other_camera: None,
             status: (StatusKind::Ready, "READY".into(), String::new()),
             camera: Camera::default(),
             light: Light::default(),
@@ -344,7 +354,7 @@ impl App {
         // Opening the same file again (another plate, say) keeps what was changed since, and `--sim` goes first.
         let keep_sim = rotation_z.is_some() || self.sim.asked;
         self.current_path = Some(path.clone());
-        let fil_d = if self.adv[0] && (self.fil_diameter - 1.75).abs() > 1e-3 { Some(self.fil_diameter) } else { None };
+        let fil_d = self.own_diameter();
         let work = move |progress: &dyn gcode::Progress, cancel: &gcode::Cancel| -> Result<Loaded, String> {
             // The motion log is always read, so the simulation can be switched on without opening the file again.
             let opts = gcode::Options { filament_diameter_override: fil_d, motion_log: true, ..Default::default() };
@@ -399,6 +409,7 @@ impl App {
                 resolution: res,
                 sim,
                 lens_sim,
+                assembly: l.assembly,
             })
         };
         self.status = (StatusKind::Work, "OPENING".into(), String::new());
@@ -410,7 +421,18 @@ impl App {
         }
     }
 
+    /// The filament diameter, when it is not the file's.
+    fn own_diameter(&self) -> Option<f32> {
+        (self.adv[0] && (self.fil_diameter - 1.75).abs() > 1e-3).then_some(self.fil_diameter)
+    }
+
     fn finish_load(&mut self, l: Loaded) {
+        // Another plate of the same project keeps the assembly.
+        if self.doc.as_ref().is_none_or(|d| *d.source != *l.source) {
+            self.assembly.stop();
+            self.assembly = assembly::State::default();
+            self.other_camera = None;
+        }
         self.stop_rebuild(); // it belongs to the print before
         let mut view = View::default();
         view.set_hidden(Feature::WipeTower, true);
@@ -453,6 +475,7 @@ impl App {
             volume: l.volume,
             scene: l.scene,
             lens_path: l.lens_path,
+            assembly: l.assembly,
         });
         self.push_setting(); // the scene was changed while the file loaded
         self.keeper.paused = l.lens.is_some();
@@ -465,6 +488,10 @@ impl App {
         if l.sim != self.sim.active() {
             self.rebuild_volume(); // the simulation was changed while the file loaded
         }
+        if let Some(s) = &l.lens {
+            self.assembly.shown = s.source.assembly == Some(true) && self.doc.as_ref().is_some_and(|d| d.assembly.is_some());
+        }
+        self.refresh_assembly();
     }
 
     /// Applies the camera, light, image and look a scene file or the kept settings ask for.
@@ -564,6 +591,48 @@ impl App {
         self.set_model_rotation(self.rotation_z + delta_deg);
     }
 
+    /// What is shown: the plate, or the assembly as far as it is built.
+    pub fn shown_scene(&self) -> Option<&Scene> {
+        if self.assembly.shown { self.assembly.scene.as_ref() } else { self.doc.as_ref().map(|d| &d.scene) }
+    }
+
+    /// Switches between the sliced plates and the assembly, which is built when it is needed for the first time.
+    pub fn show_assembly(&mut self, on: bool) {
+        if on == self.assembly.shown || on && self.doc.as_ref().is_none_or(|d| d.assembly.is_none()) {
+            return;
+        }
+        self.assembly.shown = on;
+        let camera = self.other_camera.replace(self.camera);
+        self.camera = camera.unwrap_or_else(|| Camera::hero_for(&self.setting.def));
+        // A picked point belongs to the view it was picked in.
+        self.setting.options_mut().lens.focus = None;
+        self.last_scene_setting = None;
+        self.push_setting();
+        self.refresh_assembly();
+    }
+
+    /// Builds the assembly again if the simulation has changed since: now when it is shown, else when it is next.
+    fn refresh_assembly(&mut self) {
+        let key: assembly::Key = (self.sim.active(), self.own_diameter());
+        if self.assembly.key.as_ref() == Some(&key) {
+            return;
+        }
+        self.assembly.stop();
+        let Some(doc) = self.doc.as_ref().filter(|_| self.assembly.shown) else { return };
+        let Some(plan) = doc.assembly.clone() else { return };
+        let req = assembly::Request {
+            device: self.rs.device.clone(),
+            queue: self.rs.queue.clone(),
+            source: doc.source.clone(),
+            plan,
+            filament_diameter: key.1,
+            sim: key.0,
+            filaments: self.filaments.clone(),
+            setting: self.setting.clone(),
+        };
+        self.assembly.start(req, self.headless, self.repaint.clone());
+    }
+
     /// Stops the running rebuild, and what it still shows goes nowhere.
     fn stop_rebuild(&mut self) {
         if let Some(j) = self.rebuild.take() {
@@ -575,6 +644,7 @@ impl App {
     /// Builds the shown print again with the current resolution, rotation and simulation.
     fn rebuild_volume(&mut self) {
         self.stop_rebuild();
+        self.refresh_assembly();
         let Some(doc) = &self.doc else { return };
         let device = self.rs.device.clone();
         let queue = self.rs.queue.clone();
@@ -636,13 +706,45 @@ impl App {
     /// Shows the latest picture of the print that is being simulated, with what was changed since its start.
     fn show_growing(&mut self) {
         let Some(scene) = self.growing.lock().ok().and_then(|mut s| s.take()) else { return };
+        self.bring_up_to_date(&scene);
         if let Some(doc) = &mut self.doc {
-            scene.set_filaments(&self.rs.queue, &self.filaments);
-            scene.set_view(self.view);
-            if scene.setting() != self.setting {
-                scene.set_setting(&self.rs.device, &self.rs.queue, self.setting.clone());
-            }
             doc.scene = scene;
+        }
+    }
+
+    /// Gives a scene from a job what was changed since the job began.
+    fn bring_up_to_date(&self, scene: &Scene) {
+        scene.set_filaments(&self.rs.queue, &self.filaments);
+        scene.set_view(self.view);
+        if scene.setting() != self.setting {
+            scene.set_setting(&self.rs.device, &self.rs.queue, self.setting.clone());
+        }
+    }
+
+    /// Takes over what the assembly's job has so far, and its end.
+    fn poll_assembly(&mut self) {
+        // Asked before the picture is taken, so the last one is not missed.
+        let end = self.assembly.job.as_ref().and_then(|j| j.take());
+        if let Some(scene) = self.assembly.take_live() {
+            self.bring_up_to_date(&scene);
+            self.assembly.scene = Some(scene);
+        }
+        let Some(end) = end else { return };
+        self.assembly.job = None;
+        match end {
+            Ok(built) => {
+                self.assembly.used = Some(built.used);
+                self.status = (StatusKind::Ready, "READY".into(), String::new());
+                if !built.missing.is_empty() {
+                    self.status.2 = format!("Not on a sliced plate, so not in the assembly: {}.", built.missing.join(", "));
+                }
+            }
+            Err(e) if e == "cancelled" => {}
+            Err(e) => {
+                self.show_assembly(false);
+                self.assembly.stop();
+                self.error("ERROR", format!("Couldn't build the assembly: {e}."));
+            }
         }
     }
 
@@ -656,6 +758,7 @@ impl App {
             }
         }
         self.show_growing();
+        self.poll_assembly();
         if let Some(r) = self.rebuild.as_ref().and_then(|j| j.take()) {
             self.rebuild = None;
             match r {
@@ -685,10 +788,14 @@ impl App {
                 Err(e) => self.error("ERROR", format!("Couldn't save the image: {e}.")),
             }
         }
-        for j in [self.load.as_ref().map(|j| j.progress()), self.rebuild.as_ref().map(|j| j.progress()), self.export.as_ref().map(|j| j.progress())]
-            .into_iter()
-            .flatten()
-        {
+        let running = [
+            self.assembly.job.as_ref().map(|j| j.progress()),
+            self.load.as_ref().map(|j| j.progress()),
+            // In the assembly its own progress counts.
+            self.rebuild.as_ref().filter(|_| !self.assembly.shown || self.assembly.job.is_none()).map(|j| j.progress()),
+            self.export.as_ref().map(|j| j.progress()),
+        ];
+        for j in running.into_iter().flatten() {
             self.status = (StatusKind::Work, format!("{} {:.0}%", j.0, j.1 * 100.0), String::new());
         }
     }
@@ -727,18 +834,19 @@ impl App {
         if self.headless || self.export.is_some() {
             return;
         }
-        let stem = doc.name.trim_end_matches(".gcode.3mf").trim_end_matches(".gcode").trim_end_matches(".lens").to_string();
+        let stem = doc.name.trim_end_matches(".gcode.3mf").trim_end_matches(".gcode").trim_end_matches(".lens");
+        let stem = format!("{stem}{}", if self.assembly.shown { "-assembly" } else { "" });
         let Some(path) = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_file_name(format!("{stem}.png")).save_file() else { return };
         self.start_export(path);
     }
 
     /// Renders the still image to `path` in the background (progress and cancel in the UI).
     pub fn start_export(&mut self, path: PathBuf) {
-        let Some(doc) = &self.doc else { return };
+        let Some(shown) = self.shown_scene() else { return };
         if self.export.is_some() {
             return;
         }
-        let (device, queue, scene) = (self.rs.device.clone(), self.rs.queue.clone(), doc.scene.clone());
+        let (device, queue, scene) = (self.rs.device.clone(), self.rs.queue.clone(), shown.clone());
         let (camera, light, size) = (self.camera, self.light, self.output_size());
         let opts = render::Still { samples: self.samples, denoise: self.denoise, adaptive: self.adaptive };
         let develop = self.develop();
@@ -787,6 +895,7 @@ impl App {
         let size = self.output_size();
         Some(LensScene::capture(&lens::CaptureState {
             source_name: &doc.name,
+            assembly: self.assembly.shown,
             plate: doc.plate,
             filaments: &self.filaments,
             resolution: self.resolution,
@@ -834,13 +943,18 @@ impl App {
         if let Some(doc) = &self.doc {
             doc.scene.set_filaments(&self.rs.queue, &self.filaments);
         }
+        if let Some(scene) = &self.assembly.scene {
+            scene.set_filaments(&self.rs.queue, &self.filaments);
+        }
     }
 
     fn push_setting(&mut self) {
         if let Some(doc) = &self.doc
             && self.last_scene_setting.as_ref() != Some(&self.setting)
         {
-            doc.scene.set_setting(&self.rs.device, &self.rs.queue, self.setting.clone());
+            for scene in std::iter::once(&doc.scene).chain(&self.assembly.scene) {
+                scene.set_setting(&self.rs.device, &self.rs.queue, self.setting.clone());
+            }
             self.last_scene_setting = Some(self.setting.clone());
             match doc.scene.setting_error() {
                 Some(e) => self.error("SCENE ERROR", format!("{e}. Showing a fallback until it is fixed.")),
@@ -853,6 +967,9 @@ impl App {
     fn push_view(&mut self) {
         if let Some(doc) = &self.doc {
             doc.scene.set_view(self.view);
+        }
+        if let Some(scene) = &self.assembly.scene {
+            scene.set_view(self.view);
         }
     }
 
@@ -1134,7 +1251,10 @@ impl App {
                 self.set_scene(def);
             }
         }
-        if pressed(egui::Key::R) {
+        if pressed(egui::Key::A) {
+            self.show_assembly(!self.assembly.shown);
+        }
+        if pressed(egui::Key::R) && !self.assembly.shown {
             self.rotate_model_by(if shift { -90.0 } else { 90.0 });
         }
         if pressed(egui::Key::Home)
@@ -1142,7 +1262,7 @@ impl App {
         {
             self.camera = Camera::hero(&doc.scene);
         }
-        if self.tab == Tab::Layers
+        if self.shown_tab() == Tab::Layers
             && let Some(doc) = &self.doc
         {
             let n = doc.scene.layer_count().saturating_sub(1);
@@ -1159,6 +1279,22 @@ impl App {
                 self.push_view();
             }
         }
+    }
+
+    /// The tab of the view. The parts of an assembly lie in any direction, so it has no layers to cut at.
+    fn shown_tab(&self) -> Tab {
+        if self.assembly.shown { Tab::View } else { self.tab }
+    }
+
+    /// What the header says about the print.
+    fn summary(&self, doc: &Doc) -> String {
+        if let Some(plan) = doc.assembly.as_ref().filter(|_| self.assembly.shown) {
+            let plates = plan.parts.iter().map(|p| p.plate).collect::<BTreeSet<_>>().len();
+            return format!("{} PARTS · {plates} PLATE{}", plan.parts.len(), if plates == 1 { "" } else { "S" });
+        }
+        let p = &doc.paths;
+        let used = p.tools.iter().filter(|t| t.used).count().max(1);
+        format!("{} · {} TOOL{} · {} LAYERS", p.report.flavour.label(), used, if used == 1 { "" } else { "S" }, p.layers.len())
     }
 
     fn header(&mut self, ui: &mut Ui, maximized: bool) {
@@ -1221,9 +1357,7 @@ impl App {
         }
         // File name and metadata.
         if let Some(doc) = &self.doc {
-            let p = &doc.paths;
-            let used = p.tools.iter().filter(|t| t.used).count().max(1);
-            let meta = format!("{} · {} TOOL{} · {} LAYERS", p.report.flavour.label(), used, if used == 1 { "" } else { "S" }, p.layers.len());
+            let meta = self.summary(doc);
             let avail = br.min.x - 24.0 - x;
             let name = theme::truncated(ui, &doc.name, Type::Hud, (avail * 0.5).max(60.0));
             let r = theme::text_at(ui, Pos2::new(x, cy), Align2::LEFT_CENTER, &name, Type::Hud, tok::INK);
@@ -1290,7 +1424,9 @@ impl App {
             });
         }
         let mut stats = Vec::new();
-        if let Some(doc) = &self.doc {
+        if self.assembly.shown {
+            stats.push(format!("{} SPP", self.samples_shown()));
+        } else if let Some(doc) = &self.doc {
             let v = &doc.volume;
             stats.push(format!("{} LAYERS", doc.paths.layers.len()));
             stats.push(format!("{} SEGMENTS", fmt_count(doc.paths.segment_count() as u64)));
@@ -1382,20 +1518,10 @@ impl App {
         let name = doc.name.clone();
         let flavour = doc.paths.report.flavour.label();
         let warnings = doc.paths.report.warnings.clone();
-        let plates = doc.plates.clone();
-        let cur_plate = doc.plate;
         theme::readout(ui, "FILE", &name, tok::INK);
         theme::readout(ui, "SLICER", flavour, tok::INK);
-        if plates.len() > 1 {
-            let labels: Vec<String> = plates.iter().map(|p| format!("PLATE {p}")).collect();
-            let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
-            let sel = cur_plate.and_then(|p| plates.iter().position(|x| *x == p));
-            if let Some(i) = theme::cells(ui, &refs, sel, true)
-                && Some(plates[i]) != cur_plate
-            {
-                self.reopen_plate(plates[i]);
-            }
-        }
+        self.plate_picker(ui);
+        self.part_list(ui, open);
         let wc = if warnings.is_empty() { tok::MUTED } else { tok::WARN };
         let resp = theme::readout(ui, "WARNINGS", &format!("{}", warnings.len()), wc).interact(Sense::click());
         if resp.clicked() {
@@ -1431,6 +1557,37 @@ impl App {
         self.section_end(ui);
     }
 
+    /// A cell per plate, in rows that fit the column. A click also leaves the assembly.
+    fn plate_picker(&mut self, ui: &mut Ui) {
+        let Some(doc) = self.doc.as_ref().filter(|d| d.plates.len() > 1) else { return };
+        let (plates, current) = (doc.plates.clone(), doc.plate);
+        let many = plates.len() > 4;
+        let mut chosen = None;
+        for row in plates.chunks(if many { 6 } else { 4 }) {
+            let labels: Vec<String> = row.iter().map(|p| if many { format!("{p}") } else { format!("PLATE {p}") }).collect();
+            let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
+            let sel = row.iter().position(|p| Some(*p) == current && !self.assembly.shown);
+            chosen = chosen.or(theme::cells(ui, &refs, sel, true).map(|i| row[i]));
+        }
+        if let Some(plate) = chosen {
+            self.show_assembly(false);
+            if Some(plate) != current {
+                self.reopen_plate(plate);
+            }
+        }
+    }
+
+    /// What the plate or the assembly is made of; in full in the advanced view.
+    fn part_list(&self, ui: &mut Ui, full: bool) {
+        let Some(doc) = &self.doc else { return };
+        let Some(plan) = &doc.assembly else { return };
+        let shown: Vec<_> = plan.parts.iter().filter(|p| self.assembly.shown || Some(p.plate) == doc.plate).collect();
+        theme::readout(ui, "PARTS", &format!("{}", shown.len()), tok::INK);
+        for part in shown.iter().filter(|_| full) {
+            theme::readout(ui, &format!("PLATE {}", part.plate), &part.name.to_uppercase(), tok::MUTED);
+        }
+    }
+
     fn reopen_plate(&mut self, plate: u32) {
         if let Some(doc) = &self.doc
             && let Some(p) = doc.lens_path.clone().or_else(|| self.current_path.clone())
@@ -1452,7 +1609,10 @@ impl App {
             theme::readout(ui, "TOOLS", "NONE", tok::MUTED);
         }
         let mut changed = false;
-        let used: Vec<bool> = self.doc.as_ref().map(|d| d.paths.tools.iter().map(|t| t.used).collect()).unwrap_or_default();
+        let used: Vec<bool> = match (self.assembly.shown, &self.doc) {
+            (true, _) => self.assembly.used.map(Vec::from).unwrap_or_default(),
+            (false, doc) => doc.as_ref().map(|d| d.paths.tools.iter().map(|t| t.used).collect()).unwrap_or_default(),
+        };
         for i in 0..self.filaments.len() {
             if !used.get(i).copied().unwrap_or(true) {
                 continue;
@@ -1631,7 +1791,7 @@ impl App {
         let tuned = self.view.color_by != ColorBy::Filament || self.view.cut_highlight;
         let open = self.section_head(ui, 3, "04", "VISIBILITY", tuned);
         let mut changed = false;
-        if let Some(doc) = &self.doc {
+        if let Some(doc) = self.doc.as_ref().filter(|_| !self.assembly.shown) {
             let n = doc.scene.layer_count();
             let cur = self.view.max_layer.map_or(n, |m| m + 1);
             theme::param_row(ui, "LAYERS", &format!("1–{cur} OF {n}"), cur != n);
@@ -1759,10 +1919,9 @@ impl App {
             self.sv.pick_focus = !armed;
         }
         let range = self
-            .doc
-            .as_ref()
-            .map(|d| {
-                let b = d.scene.bounds().size();
+            .shown_scene()
+            .map(|s| {
+                let b = s.bounds().size();
                 b[0].max(b[1]).max(b[2]).max(10.0)
             })
             .unwrap_or(50.0)
@@ -1862,13 +2021,15 @@ impl App {
         };
         theme::eyebrow(&mut c, no, "RENDER");
         let mut rc = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        let tabs = [Tab::View, Tab::Layers];
-        let tsel = if self.page == Page::Simulation && self.calibrating { None } else { tabs.iter().position(|t| *t == self.tab) };
-        if let Some(i) = theme::cells(&mut rc, &["VIEW", "LAYERS"], tsel, false) {
-            self.tab = tabs[i];
-            self.calibrating = false;
+        if !self.assembly.shown || self.calibrating {
+            let tabs = [Tab::View, Tab::Layers];
+            let tsel = if self.page == Page::Simulation && self.calibrating { None } else { tabs.iter().position(|t| *t == self.tab) };
+            if let Some(i) = theme::cells(&mut rc, &["VIEW", "LAYERS"], tsel, false) {
+                self.tab = tabs[i];
+                self.calibrating = false;
+            }
+            rc.add_space(12.0);
         }
-        rc.add_space(12.0);
         // Scenes: cells for up to four, a dropdown beyond that (§14.4).
         let defs: Vec<std::sync::Arc<SettingDef>> = self.catalog.all().to_vec();
         let ksel = defs.iter().position(|d| d.id == self.setting.id());
@@ -1886,6 +2047,12 @@ impl App {
                 self.set_scene(defs[cur].clone());
             }
         }
+        if self.doc.as_ref().is_some_and(|d| d.assembly.is_some()) {
+            rc.add_space(12.0);
+            if let Some(i) = theme::cells(&mut rc, &["PLATES", "ASSEMBLY"], Some(usize::from(self.assembly.shown)), false) {
+                self.show_assembly(i == 1);
+            }
+        }
         if self.page == Page::Simulation && self.calibrating {
             let rect = Rect::from_min_max(Pos2::new(full.min.x, row.max.y + 12.0), full.max);
             if calibrate::show(ui, rect, &mut self.wizard, &mut self.sim.config) {
@@ -1901,13 +2068,13 @@ impl App {
         let ppp = ui.ctx().pixels_per_point();
         self.viewport_px = [(vrect.width() * ppp) as u32, (vrect.height() * ppp) as u32];
         ui.painter().rect_filled(vrect, 0.0, tok::SUNKEN);
-        let side_w = match self.tab {
+        let tab = self.shown_tab();
+        let side_w = match tab {
             Tab::Layers if self.doc.is_some() => 46.0,
             _ => 0.0,
         };
         let img_rect = Rect::from_min_max(vrect.min, Pos2::new(vrect.max.x - side_w, vrect.max.y));
-        if let Some(doc) = &self.doc {
-            let scene = doc.scene.clone();
+        if let Some(scene) = self.shown_scene().cloned() {
             self.sv.max_samples = self.preview_samples();
             // The still image needs the GPU; keep the last viewport image meanwhile.
             self.sv.paused = self.export.is_some();
@@ -1915,32 +2082,34 @@ impl App {
             let r = self.sv.show_in(ui, img_rect, &scene, &mut self.camera, &mut self.light);
             if r.focused.is_some() {
                 self.setting = scene.setting();
-                self.last_scene_setting = Some(self.setting.clone());
+                self.push_setting();
             }
             if let Some(h) = r.hover
                 && ui.input(|i| i.pointer.is_still())
             {
                 let fname = self.filaments.get(h.filament as usize).map(|f| f.name.clone()).unwrap_or_default();
+                let part = h.part.and_then(|i| self.doc.as_ref()?.assembly.as_ref()?.parts.get(i as usize));
+                let part = part.map(|p| format!("{} · ", p.name.to_uppercase())).unwrap_or_default();
                 r.response.on_hover_ui_at_pointer(|ui| {
-                    theme::label(ui, &format!("LAYER {} · {} · {}", h.layer + 1, h.feature.label(), fname.to_uppercase()), Type::Hud, tok::INK);
+                    let text = format!("{part}LAYER {} · {} · {}", h.layer + 1, h.feature.label(), fname.to_uppercase());
+                    theme::label(ui, &text, Type::Hud, tok::INK);
                 });
             }
-            if self.tab == Tab::Layers {
-                let _ = &scene;
+            if tab == Tab::Layers {
                 self.layer_rail(ui, Rect::from_min_max(Pos2::new(img_rect.max.x, vrect.min.y), vrect.max));
             }
             // Icon buttons in the view's top-right corner.
-            let ir = Rect::from_min_size(
-                Pos2::new(img_rect.max.x - 12.0 - 2.0 * m::CONTROL_H - 8.0, img_rect.min.y + 12.0),
-                Vec2::new(2.0 * m::CONTROL_H + 8.0, m::CONTROL_H),
-            );
+            let w = if self.assembly.shown { m::CONTROL_H } else { 2.0 * m::CONTROL_H + 8.0 };
+            let ir = Rect::from_min_size(Pos2::new(img_rect.max.x - 12.0 - w, img_rect.min.y + 12.0), Vec2::new(w, m::CONTROL_H));
             let mut ic = ui.new_child(egui::UiBuilder::new().max_rect(ir).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            if theme::icon_button(&mut ic, Icon::Layers, "Layers").clicked() {
+            if !self.assembly.shown && theme::icon_button(&mut ic, Icon::Layers, "Layers").clicked() {
                 self.tab = if self.tab == Tab::Layers { Tab::View } else { Tab::Layers };
             }
             if theme::icon_button(&mut ic, Icon::Fit, "Hero camera (Home)").clicked() {
                 self.camera = Camera::hero_for(&self.setting.def);
             }
+        } else if self.assembly.shown {
+            theme::text_at(ui, img_rect.center(), Align2::CENTER_CENTER, "Reading the plates…", Type::Display(26), tok::INK_STRONG);
         } else {
             self.empty_state(ui, img_rect);
         }

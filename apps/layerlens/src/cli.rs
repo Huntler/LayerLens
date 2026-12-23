@@ -21,14 +21,16 @@ layerlens render <in.gcode|in.gcode.3mf|in.lens> --out shot.png
     [--resolution draft|standard|hero|<mm>] [--rotate DEG] [--max-layer N] [--hide wipe-tower,skirt,support]
     [--filament T0=#RRGGBB:TD[:matte|basic|silk|translucent]] ...
     [--sim CONFIG.json] [--no-sim]
-    [--plate N] [--backlit] [--no-reflections] [--imperfections PERCENT] [--json]
+    [--plate N | --assembly] [--backlit] [--no-reflections] [--imperfections PERCENT] [--json]
     [--lens none|23mm|27mm|35mm] [--aperture MM] [--focus-shift MM] [--no-dof]
     [--look clean|phone|<look id>] [--look-strength PERCENT] [--seed N] [--looks DIR]
 layerlens scenes [--json] [--scenes DIR]   list scenes and compile each (validates scene folders)
 layerlens looks [--json] [--looks DIR]     list post-processing looks (validates look files)
 layerlens info <file> [--json]       layers, tools, colours, features, bounds, memory estimate
 layerlens screenshot [file] --out ui.png [--size WxH] [--page view|filaments|camera|simulation|calibrate] [--step N] [--advanced] [--scale S] [--saving]
-    [--sim CONFIG.json] [--no-sim]
+    [--sim CONFIG.json] [--no-sim] [--assembly]
+
+--assembly shows all printed parts of a .gcode.3mf put together; --plate, --rotate, --max-layer and --resolution do not apply.
 
 Exit codes: 0 success, 1 bad input, 2 GPU unavailable, 3 out of budget at Draft.";
 
@@ -44,7 +46,7 @@ pub struct Args {
 }
 
 const SWITCHES: &[&str] =
-    &["--no-denoise", "--no-adaptive", "--backlit", "--no-reflections", "--json", "--advanced", "--no-dof", "--saving", "--no-sim"];
+    &["--no-denoise", "--no-adaptive", "--backlit", "--no-reflections", "--json", "--advanced", "--no-dof", "--saving", "--no-sim", "--assembly"];
 
 impl Args {
     pub fn parse(a: &[String]) -> Args {
@@ -202,8 +204,14 @@ pub fn render(a: &[String]) -> i32 {
         },
         None => scene_file.rotation_z_deg(),
     };
+    let plan = match (args.has("--assembly") || scene_file.source.assembly == Some(true) && plate.is_none(), &loaded.assembly) {
+        (false, _) => None,
+        (true, Some(plan)) => Some(plan.clone()),
+        (true, None) => return fail("show the assembly", "the file has none, or none of its objects is sliced"),
+    };
     // Before the rotation: the simulation works in the machine's axes.
-    let print = match sim.active().map(|c| crate::sim::print(&loaded.paths, &c, rotation_z, &progress, &cancel)).transpose() {
+    let alone = sim.active().filter(|_| plan.is_none());
+    let print = match alone.map(|c| crate::sim::print(&loaded.paths, &c, rotation_z, &progress, &cancel)).transpose() {
         Ok(p) => p,
         Err(e) => return fail("simulate the print", &e),
     };
@@ -289,29 +297,21 @@ pub fn render(a: &[String]) -> i32 {
             return EXIT_GPU;
         }
     };
-    let max_td = filaments.iter().map(|f| f.td_mm).fold(0.5f32, f32::max);
-    let bopts = voxel::BuildOptions { core_depth_mm: 3.0 * max_td, ..Default::default() };
-    let volume = match voxel::build_with(&loaded.paths, resolution, &render::budget(&device), &bopts, &progress, &cancel) {
-        Ok(v) => v,
-        Err(voxel::Error::OutOfBudget { needed_mb, budget_mb }) => {
-            eprintln!("\nThe print needs about {needed_mb} MB even at Draft; this GPU allows {budget_mb} MB.");
-            return EXIT_BUDGET;
+    let built = match plan {
+        Some(plan) => {
+            let (source, filaments) = (std::sync::Arc::new(std::mem::take(&mut loaded.source)), filaments.clone());
+            let (device, queue, sim, setting) = (device.clone(), queue.clone(), sim.active(), setting.clone());
+            let req = crate::assembly::Request { device, queue, source, plan, filament_diameter: None, sim, filaments, setting };
+            put_together(&req, &cancel).map(|scene| (scene, None))
         }
-        Err(e) => {
-            eprintln!("\nCouldn't build the volume: {e}.");
-            return EXIT_INPUT;
+        None => {
+            let target = crate::sim::Target { device: &device, queue: &queue, filaments: &filaments, setting: setting.clone() };
+            plate_scene(target, &loaded.paths, resolution, print.as_ref(), &cancel).map(|(scene, volume)| (scene, Some(volume)))
         }
     };
-    eprintln!();
-    if let Some(msg) = &volume.downgrade {
-        eprintln!("{msg}");
-    }
-    // Shared, not copied: the volume can be hundreds of MB.
-    let volume = std::sync::Arc::new(volume);
-    let target = crate::sim::Target { device: &device, queue: &queue, filaments: &filaments, setting: setting.clone() };
-    let scene = match target.scene(volume.clone(), print.as_ref(), &cancel) {
-        Ok(s) => s,
-        Err(e) => return fail("build the scene", &e),
+    let (scene, volume) = match built {
+        Ok(b) => b,
+        Err(code) => return code,
     };
     scene.set_view(view);
     let mut camera = scene_file.camera(Camera::hero(&scene));
@@ -385,14 +385,55 @@ pub fn render(a: &[String]) -> i32 {
             size[1],
             samples,
             secs,
-            json_str(&volume.resolution.label()),
-            volume.r,
-            volume.downgrade.is_some()
+            json_str(&volume.as_ref().map_or("assembly".into(), |v| v.resolution.label())),
+            volume.as_ref().map_or(0.0, |v| v.r),
+            volume.as_ref().is_some_and(|v| v.downgrade.is_some())
         );
     } else {
         eprintln!("SAVED {} in {:.1} s", out.display(), secs);
     }
     EXIT_OK
+}
+
+/// The scene of a project's assembly. An error is printed and gives the exit code.
+fn put_together(req: &crate::assembly::Request, cancel: &gcode::Cancel) -> Result<render::Scene, i32> {
+    let built = crate::assembly::build(req, &progress, cancel, &mut |_| ()).map_err(|e| fail("build the assembly", &e))?;
+    eprintln!();
+    if !built.missing.is_empty() {
+        eprintln!("Not on a sliced plate, so not in the assembly: {}.", built.missing.join(", "));
+    }
+    Ok(built.scene)
+}
+
+/// The scene of a plate and its volume. An error is printed and gives the exit code.
+fn plate_scene(
+    target: crate::sim::Target,
+    paths: &gcode::Toolpaths,
+    resolution: Resolution,
+    print: Option<&layerlens_beads::BeadPrint>,
+    cancel: &gcode::Cancel,
+) -> Result<(render::Scene, std::sync::Arc<voxel::Volume>), i32> {
+    let max_td = target.filaments.iter().map(|f| f.td_mm).fold(0.5f32, f32::max);
+    let bopts = voxel::BuildOptions { core_depth_mm: 3.0 * max_td, ..Default::default() };
+    let volume = match voxel::build_with(paths, resolution, &render::budget(target.device), &bopts, &progress, cancel) {
+        Ok(v) => v,
+        Err(voxel::Error::OutOfBudget { needed_mb, budget_mb }) => {
+            eprintln!("\nThe print needs about {needed_mb} MB even at Draft; this GPU allows {budget_mb} MB.");
+            return Err(EXIT_BUDGET);
+        }
+        Err(e) => {
+            eprintln!("\nCouldn't build the volume: {e}.");
+            return Err(EXIT_INPUT);
+        }
+    };
+    eprintln!();
+    if let Some(msg) = &volume.downgrade {
+        eprintln!("{msg}");
+    }
+    // Shared, not copied: the volume can be hundreds of MB.
+    let volume = std::sync::Arc::new(volume);
+    let scene = target.scene(volume.clone(), print, cancel).map_err(|e| fail("build the scene", &e))?;
+    Ok((scene, volume))
 }
 
 /// What is shown: the scene file's view, else without wipe tower and skirt, then `--hide` and `--max-layer`.
@@ -715,7 +756,17 @@ pub fn screenshot(a: &[String]) -> i32 {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let shot = crate::screenshot::Shot { size, page, calibrating, step, advanced: args.has("--advanced"), scale, saving: args.has("--saving"), sim };
+    let shot = crate::screenshot::Shot {
+        size,
+        page,
+        calibrating,
+        step,
+        advanced: args.has("--advanced"),
+        scale,
+        saving: args.has("--saving"),
+        assembly: args.has("--assembly"),
+        sim,
+    };
     match crate::screenshot::take(file, &out, shot) {
         Ok(()) => {
             eprintln!("SAVED {}", out.display());
