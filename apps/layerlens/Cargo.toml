@@ -17,6 +17,7 @@ layerlens-voxel.workspace = true
 layerlens-optics.workspace = true
 layerlens-beads.workspace = true
 layerlens-simulate.workspace = true
+layerlens-inspect.workspace = true
 layerlens-render.workspace = true
 layerlens-egui.workspace = true
 eframe.workspace = true

@@ -1885,6 +1885,7 @@ dependencies = [
  "layerlens-beads",
  "layerlens-egui",
  "layerlens-gcode",
+ "layerlens-inspect",
  "layerlens-optics",
  "layerlens-render",
  "layerlens-simulate",
@@ -1927,6 +1928,15 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "zip",
+]
+
+[[package]]
+name = "layerlens-inspect"
+version = "0.1.0"
+dependencies = [
+ "layerlens-beads",
+ "layerlens-toolpath",
+ "rayon",
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-//! The command line: `render`, `info` and `screenshot`. Exit codes: 0 success, 1 bad input, 2 GPU unavailable,
+//! The command line: `render`, `info`, `inspect` and `screenshot`. Exit codes: 0 success, 1 bad input, 2 GPU unavailable,
 //! 3 out of budget at Draft. Progress goes to stderr; `--json` puts machine-readable output on stdout.
 
 use std::io::Write;
@@ -27,7 +27,9 @@ layerlens render <in.gcode|in.gcode.3mf|in.lens> --out shot.png
 layerlens scenes [--json] [--scenes DIR]   list scenes and compile each (validates scene folders)
 layerlens looks [--json] [--looks DIR]     list post-processing looks (validates look files)
 layerlens info <file> [--json]       layers, tools, colours, features, bounds, memory estimate
-layerlens screenshot [file] --out ui.png [--size WxH] [--page view|filaments|camera|simulation|calibrate] [--step N] [--advanced] [--scale S] [--saving]
+layerlens inspect <file> [--plate N | --assembly] [--sim CONFIG.json] [--no-sim] [--json]
+    flaws of the simulated print, and with --assembly how its parts fit; --no-sim checks the fit as planned
+layerlens screenshot [file] --out ui.png [--size WxH] [--page view|filaments|camera|simulation|calibrate|inspect] [--item N] [--step N] [--advanced] [--scale S] [--saving]
     [--sim CONFIG.json] [--no-sim] [--assembly]
 
 --assembly shows all printed parts of a .gcode.3mf put together; --plate, --rotate, --max-layer and --resolution do not apply.
@@ -622,6 +624,138 @@ pub fn scenes(a: &[String]) -> i32 {
     if errors.is_empty() { EXIT_OK } else { EXIT_INPUT }
 }
 
+/// `layerlens inspect <file>`: what is wrong with the print, and how the parts of an assembly fit.
+pub fn inspect(a: &[String]) -> i32 {
+    let args = Args::parse(a);
+    let Some(input) = args.positional.first().map(PathBuf::from) else {
+        eprintln!("{USAGE}");
+        return EXIT_INPUT;
+    };
+    let cancel = gcode::Cancel::new();
+    let (mut loaded, sim) = match open(&input, args.get("--plate").and_then(|s| s.parse().ok()), &args, &cancel) {
+        Ok(l) => l,
+        Err(code) => return code,
+    };
+    let config = (!args.has("--no-sim")).then(|| sim.active().unwrap_or_default());
+    let found = if args.has("--assembly") {
+        let Some(plan) = loaded.assembly.clone() else {
+            return fail("show the assembly", "the file has none, or none of its objects is sliced");
+        };
+        let (device, queue) = match render::headless_device() {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("No usable GPU: {e}.");
+                return EXIT_GPU;
+            }
+        };
+        let filaments = loaded.paths.header_filaments(&Library::builtin());
+        let source = std::sync::Arc::new(std::mem::take(&mut loaded.source));
+        let req =
+            crate::assembly::Request { device, queue, source, plan, filament_diameter: None, sim: config, filaments, setting: Setting::default() };
+        crate::assembly::build(&req, &progress, &cancel, &mut |_| ()).map(|b| b.inspection)
+    } else {
+        let plan = layerlens_beads::nominal(&loaded.paths);
+        let print = config.map_or_else(|| Ok(plan.clone()), |c| crate::sim::print(&loaded.paths, &c, 0.0, &progress, &cancel));
+        print.and_then(|mut p| crate::inspect::look_over(&mut p, &plan, &progress, &cancel))
+    };
+    let found = match found {
+        Ok(f) => f,
+        Err(e) => return fail("inspect the print", &e),
+    };
+    eprintln!();
+    if args.has("--json") {
+        inspection_json(&found)
+    } else {
+        inspection_text(&found)
+    }
+    EXIT_OK
+}
+
+fn inspection_text(found: &crate::inspect::Inspection) {
+    let (r, t) = (&found.report, layerlens_inspect::Tolerances::default());
+    for j in &r.joints {
+        let play: Vec<String> = j.print.play.iter().map(|p| p.map_or("-".into(), |v| format!("{v:.2}"))).collect();
+        println!(
+            "{:<14} {} + {}: gap {:.2} (planned {:.2}), overlap left {:.2} ({:.2}), play x/y/z {}, open {:.2}, {:.0} mm²",
+            j.verdict(&t).label(),
+            found.name(j.parts[0]),
+            found.name(j.parts[1]),
+            j.print.gap[0],
+            j.plan.gap[0],
+            j.print.press,
+            j.plan.press,
+            play.join("/"),
+            j.open,
+            j.area
+        );
+    }
+    let counts = layerlens_inspect::Severity::ALL.map(|s| format!("{} {}", r.count(s), s.label().to_lowercase()));
+    println!("Flaws: {}.", counts.join(", "));
+    for f in &r.findings {
+        let part = f.part.map_or(String::new(), |p| format!("{}: ", found.name(p)));
+        let [x, y, z] = f.at;
+        println!(
+            "{:<9} {:<18} {part}{}, layers {}-{}, {:.0} mm of lines at {x:.1}, {y:.1}, {z:.1}{}",
+            f.severity.label(),
+            f.kind.label(),
+            f.kind.describe(f.value),
+            f.layers[0] + 1,
+            f.layers[1] + 1,
+            f.length,
+            if f.hidden { ", inside" } else { "" }
+        );
+    }
+}
+
+fn inspection_json(found: &crate::inspect::Inspection) {
+    let t = layerlens_inspect::Tolerances::default();
+    let number = |v: f32| if v.is_finite() { format!("{v:.3}") } else { "null".into() };
+    let list = |v: &[f32]| format!("[{}]", v.iter().map(|v| number(*v)).collect::<Vec<_>>().join(","));
+    let fit = |f: &layerlens_inspect::Fit| {
+        let play: Vec<String> = f.play.iter().map(|p| p.map_or("null".into(), number)).collect();
+        format!("{{\"gap\":{},\"overlap\":{},\"seat\":{},\"play\":[{}]}}", list(&f.gap), number(f.press), list(&f.seat), play.join(","))
+    };
+    let joints: Vec<String> = found
+        .report
+        .joints
+        .iter()
+        .map(|j| {
+            format!(
+                "{{\"parts\":[{},{}],\"verdict\":{},\"planned\":{},\"printed\":{},\"open\":{},\"area\":{},\"flexible\":{},\"at\":{}}}",
+                json_str(found.name(j.parts[0])),
+                json_str(found.name(j.parts[1])),
+                json_str(j.verdict(&t).label()),
+                fit(&j.plan),
+                fit(&j.print),
+                number(j.open),
+                number(j.area),
+                j.flexible,
+                list(&j.at)
+            )
+        })
+        .collect();
+    let flaws: Vec<String> = found
+        .report
+        .findings
+        .iter()
+        .map(|f| {
+            format!(
+                "{{\"kind\":{},\"severity\":{},\"part\":{},\"value\":{},\"layers\":[{},{}],\"length\":{},\"at\":{},\"hidden\":{}}}",
+                json_str(f.kind.label()),
+                json_str(f.severity.label()),
+                f.part.map_or("null".into(), |p| json_str(found.name(p))),
+                number(f.value),
+                f.layers[0] + 1,
+                f.layers[1] + 1,
+                number(f.length),
+                list(&f.at),
+                f.hidden
+            )
+        })
+        .collect();
+    println!("{{\"joints\":[{}],\"flaws\":[{}]}}", joints.join(","), flaws.join(","));
+}
+
 pub fn info(a: &[String]) -> i32 {
     let args = Args::parse(a);
     let Some(input) = args.positional.first().map(PathBuf::from) else {
@@ -745,6 +879,7 @@ pub fn screenshot(a: &[String]) -> i32 {
     let page = match args.get("--page").unwrap_or("view") {
         "filaments" => crate::app::Page::Filaments,
         "camera" => crate::app::Page::Camera,
+        "inspect" => crate::app::Page::Inspect,
         "simulation" | "simulator" | "calibrate" => crate::app::Page::Simulation,
         _ => crate::app::Page::View,
     };
@@ -765,6 +900,7 @@ pub fn screenshot(a: &[String]) -> i32 {
         scale,
         saving: args.has("--saving"),
         assembly: args.has("--assembly"),
+        item: args.get("--item").and_then(|s| s.parse().ok()).unwrap_or(0),
         sim,
     };
     match crate::screenshot::take(file, &out, shot) {

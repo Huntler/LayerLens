@@ -19,6 +19,7 @@ use layerlens_simulate::config::{Method, SimConfig};
 use layerlens_voxel::{self as voxel, Resolution, Volume};
 
 use crate::calibrate::{self, Wizard};
+use crate::inspect::{self, Inspection};
 use crate::jobs::Job;
 use crate::sim::{self, Sim};
 use crate::simulator;
@@ -30,6 +31,7 @@ pub enum Page {
     Filaments,
     Camera,
     Simulation,
+    Inspect,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -71,6 +73,8 @@ pub struct Doc {
     pub volume: Arc<Volume>,
     pub scene: Scene,
     pub lens_path: Option<PathBuf>,
+    /// What is wrong with the simulated print; none while it is simulated and without a simulation.
+    pub inspection: Option<Arc<Inspection>>,
     /// How the printed objects go together, when the project says so.
     pub assembly: Option<Arc<gcode::Assembly>>,
 }
@@ -85,6 +89,7 @@ pub struct Loaded {
     rotation_z: f32,
     volume: Arc<Volume>,
     scene: Scene,
+    inspection: Option<Arc<Inspection>>,
     filaments: Vec<Filament>,
     lens: Option<LensScene>,
     lens_path: Option<PathBuf>,
@@ -97,12 +102,15 @@ pub struct Loaded {
     assembly: Option<Arc<gcode::Assembly>>,
 }
 
-/// A rebuilt volume: the rotated toolpaths, their rotation in degrees, the volume and its scene.
-type Rebuilt = (Arc<Toolpaths>, f32, Arc<Volume>, Scene);
+/// A rebuilt volume: the rotated toolpaths, their rotation in degrees, the volume, its scene and what is wrong with the print.
+type Rebuilt = (Arc<Toolpaths>, f32, Arc<Volume>, Scene, Option<Arc<Inspection>>);
 
 pub struct App {
     rs: egui_wgpu::RenderState,
-    sv: SceneView,
+    pub sv: SceneView,
+    /// Where the picture was drawn last.
+    #[cfg(test)]
+    pub picture: Option<Rect>,
     pub page: Page,
     pub tab: Tab,
     pub doc: Option<Doc>,
@@ -113,6 +121,10 @@ pub struct App {
     export: Option<Job<PathBuf>>,
     /// The printed parts of the project put together.
     pub assembly: assembly::State,
+    /// The INSPECT page.
+    pub inspect: inspect::State,
+    /// The view the scenes were last given.
+    pushed_view: Option<View>,
     /// The camera of the view that is not shown: the plate's or the assembly's.
     other_camera: Option<Camera>,
     status: (StatusKind, String, String),
@@ -279,6 +291,10 @@ impl App {
             growing: Arc::default(),
             export: None,
             assembly: assembly::State::default(),
+            inspect: inspect::State::default(),
+            pushed_view: None,
+            #[cfg(test)]
+            picture: None,
             other_camera: None,
             status: (StatusKind::Ready, "READY".into(), String::new()),
             camera: Camera::default(),
@@ -384,13 +400,19 @@ impl App {
             // The slow method shows the print while it grows: open with an empty plate, `finish_load` starts it.
             let grows = sim.as_ref().is_some_and(|c| c.method == Method::Process);
             let sim = if grows { None } else { sim };
-            let print = match &sim {
-                Some(c) => Some(sim::print(&base_paths, c, rotation_z, progress, cancel)?),
-                None => grows.then(Default::default),
+            let inspection = match &sim {
+                Some(c) => {
+                    let mut print = sim::print(&base_paths, c, rotation_z, progress, cancel)?;
+                    Some(Arc::new(inspect::look_over(&mut print, &layerlens_beads::nominal(&paths), progress, cancel)?))
+                }
+                None => None,
             };
             progress.report("UPLOADING", 0.0);
             let target = sim::Target { device: &device, queue: &queue, filaments: &filaments, setting: setting.clone() };
-            let scene = target.scene(volume.clone(), print.as_ref(), cancel)?;
+            let scene = match &inspection {
+                Some(found) => target.inspected(volume.clone(), found),
+                None => target.scene(volume.clone(), grows.then(Default::default).as_ref(), cancel)?,
+            };
             let is_lens = l.scene.is_some();
             Ok(Loaded {
                 name: l.source_name,
@@ -402,6 +424,7 @@ impl App {
                 rotation_z,
                 volume,
                 scene,
+                inspection,
                 filaments,
                 lens: l.scene,
                 lens_path: if is_lens { Some(path.clone()) } else { None },
@@ -427,6 +450,7 @@ impl App {
     }
 
     fn finish_load(&mut self, l: Loaded) {
+        self.look_away();
         // Another plate of the same project keeps the assembly.
         if self.doc.as_ref().is_none_or(|d| *d.source != *l.source) {
             self.assembly.stop();
@@ -455,6 +479,7 @@ impl App {
             self.apply_kept(&k);
         }
         self.view = view;
+        self.pushed_view = None;
         l.scene.set_view(view);
         self.last_scene_setting = Some(scene_setting);
         let warn = l.paths.report.warnings.len();
@@ -474,6 +499,7 @@ impl App {
             rotation_z: l.rotation_z,
             volume: l.volume,
             scene: l.scene,
+            inspection: l.inspection,
             lens_path: l.lens_path,
             assembly: l.assembly,
         });
@@ -544,7 +570,7 @@ impl App {
             fast_preview: Some(self.preview_fast),
             scene: LensScene {
                 setting: lens::LensSetting { focus: None, plate: None, ..lens::LensSetting::of(&self.setting) },
-                camera: lens::LensCamera::of(&self.camera),
+                camera: lens::LensCamera::of(&self.home_camera()),
                 light: lens::LensLight::of(&self.light),
                 output: lens::LensOutput {
                     width: Some(w),
@@ -601,6 +627,7 @@ impl App {
         if on == self.assembly.shown || on && self.doc.as_ref().is_none_or(|d| d.assembly.is_none()) {
             return;
         }
+        self.look_away();
         self.assembly.shown = on;
         let camera = self.other_camera.replace(self.camera);
         self.camera = camera.unwrap_or_else(|| Camera::hero_for(&self.setting.def));
@@ -644,7 +671,11 @@ impl App {
     /// Builds the shown print again with the current resolution, rotation and simulation.
     fn rebuild_volume(&mut self) {
         self.stop_rebuild();
+        self.look_away();
         self.refresh_assembly();
+        if let Some(doc) = &mut self.doc {
+            doc.inspection = None; // it belongs to the print before
+        }
         let Some(doc) = &self.doc else { return };
         let device = self.rs.device.clone();
         let queue = self.rs.queue.clone();
@@ -653,7 +684,7 @@ impl App {
         let res = self.resolution;
         let filaments = self.filaments.clone();
         let setting = self.setting.clone();
-        let view = self.view;
+        let view = self.shown_view();
         let sim = self.sim.active();
         let (growing, repaint, live) = (self.growing.clone(), self.repaint.clone(), !self.headless);
         // A changed simulation alone leaves the volume as it is.
@@ -672,7 +703,7 @@ impl App {
                 }
             };
             let target = || sim::Target { device: &device, queue: &queue, filaments: &filaments, setting: setting.clone() };
-            let print = match &sim {
+            let mut print = match &sim {
                 Some(c) if live && c.method == Method::Process => {
                     let empty = target().scene(v.clone(), Some(&Default::default()), cancel)?;
                     empty.set_view(view);
@@ -690,9 +721,16 @@ impl App {
                 Some(c) => Some(sim::print(&base_paths, c, rotation_z, progress, cancel)?),
                 None => None,
             };
-            let scene = target().scene(v.clone(), print.as_ref(), cancel)?;
+            let found = match &mut print {
+                Some(print) => Some(Arc::new(inspect::look_over(print, &layerlens_beads::nominal(&paths), progress, cancel)?)),
+                None => None,
+            };
+            let scene = match &found {
+                Some(found) => target().inspected(v.clone(), found),
+                None => target().scene(v.clone(), None, cancel)?,
+            };
             scene.set_view(view);
-            Ok((paths, rotation_z, v, scene))
+            Ok((paths, rotation_z, v, scene, found))
         };
         self.status = (StatusKind::Work, label.into(), String::new());
         if self.headless {
@@ -715,9 +753,10 @@ impl App {
     /// Gives a scene from a job what was changed since the job began.
     fn bring_up_to_date(&self, scene: &Scene) {
         scene.set_filaments(&self.rs.queue, &self.filaments);
-        scene.set_view(self.view);
-        if scene.setting() != self.setting {
-            scene.set_setting(&self.rs.device, &self.rs.queue, self.setting.clone());
+        scene.set_view(self.shown_view());
+        let setting = self.shown_setting();
+        if scene.setting() != setting {
+            scene.set_setting(&self.rs.device, &self.rs.queue, setting);
         }
     }
 
@@ -734,6 +773,7 @@ impl App {
         match end {
             Ok(built) => {
                 self.assembly.used = Some(built.used);
+                self.assembly.inspection = Some(Arc::new(built.inspection));
                 self.status = (StatusKind::Ready, "READY".into(), String::new());
                 if !built.missing.is_empty() {
                     self.status.2 = format!("Not on a sliced plate, so not in the assembly: {}.", built.missing.join(", "));
@@ -762,12 +802,15 @@ impl App {
         if let Some(r) = self.rebuild.as_ref().and_then(|j| j.take()) {
             self.rebuild = None;
             match r {
-                Ok((paths, rotation_z, v, scene)) => {
+                Ok((paths, rotation_z, v, scene, found)) => {
+                    self.pushed_view = None;
+                    self.last_scene_setting = None;
                     if let Some(doc) = &mut self.doc {
                         doc.paths = paths;
                         doc.rotation_z = rotation_z;
                         doc.volume = v.clone();
                         doc.scene = scene;
+                        doc.inspection = found;
                         self.status = match &v.downgrade {
                             Some(msg) => (StatusKind::Error, "AUTO-DOWNGRADED".into(), msg.clone()),
                             None => (StatusKind::Ready, "READY".into(), String::new()),
@@ -847,7 +890,7 @@ impl App {
             return;
         }
         let (device, queue, scene) = (self.rs.device.clone(), self.rs.queue.clone(), shown.clone());
-        let (camera, light, size) = (self.camera, self.light, self.output_size());
+        let (camera, light, size) = (self.camera, self.lamp().unwrap_or(self.light), self.output_size());
         let opts = render::Still { samples: self.samples, denoise: self.denoise, adaptive: self.adaptive };
         let develop = self.develop();
         let meta = self.png_meta;
@@ -902,7 +945,7 @@ impl App {
             rotation_z_deg: self.rotation_z,
             view: self.view,
             setting: self.setting.clone(),
-            camera: self.camera,
+            camera: self.home_camera(),
             light: self.light,
             output: size,
             samples: self.samples,
@@ -949,13 +992,14 @@ impl App {
     }
 
     fn push_setting(&mut self) {
+        let setting = self.shown_setting();
         if let Some(doc) = &self.doc
-            && self.last_scene_setting.as_ref() != Some(&self.setting)
+            && self.last_scene_setting.as_ref() != Some(&setting)
         {
             for scene in std::iter::once(&doc.scene).chain(&self.assembly.scene) {
-                scene.set_setting(&self.rs.device, &self.rs.queue, self.setting.clone());
+                scene.set_setting(&self.rs.device, &self.rs.queue, setting.clone());
             }
-            self.last_scene_setting = Some(self.setting.clone());
+            self.last_scene_setting = Some(setting);
             match doc.scene.setting_error() {
                 Some(e) => self.error("SCENE ERROR", format!("{e}. Showing a fallback until it is fixed.")),
                 None if self.status.1 == "SCENE ERROR" => self.status = (StatusKind::Ready, "READY".into(), String::new()),
@@ -965,11 +1009,124 @@ impl App {
     }
 
     fn push_view(&mut self) {
+        let view = self.shown_view();
         if let Some(doc) = &self.doc {
-            doc.scene.set_view(self.view);
+            doc.scene.set_view(view);
         }
         if let Some(scene) = &self.assembly.scene {
-            scene.set_view(self.view);
+            scene.set_view(view);
+        }
+        self.pushed_view = Some(view);
+    }
+
+    // ---------------------------------------------------------------- inspection
+
+    /// What is wrong with what is shown.
+    pub fn inspection(&self) -> Option<Arc<Inspection>> {
+        if self.assembly.shown { self.assembly.inspection.clone() } else { self.doc.as_ref()?.inspection.clone() }
+    }
+
+    /// The view with what the INSPECT page adds.
+    fn shown_view(&self) -> View {
+        match self.inspection().filter(|_| self.page == Page::Inspect) {
+            Some(found) => self.inspect.view(self.view, &found.report),
+            None => self.view,
+        }
+    }
+
+    /// The setting, but all in focus and without a wide lens while the print is inspected.
+    fn shown_setting(&self) -> Setting {
+        let mut setting = self.setting.clone();
+        if self.page == Page::Inspect {
+            let lens = &mut setting.options_mut().lens;
+            (lens.dof, lens.model) = (false, Default::default());
+        }
+        setting
+    }
+
+    /// A close look brings its own light, from beside the camera; the user's stays as it is.
+    fn lamp(&self) -> Option<Light> {
+        let close = self.page == Page::Inspect && self.inspect.selected.is_some();
+        close.then(|| Light { azimuth_deg: self.camera.yaw.to_degrees() - 55.0, elevation_deg: 35.0 }.clamped())
+    }
+
+    /// The camera of the whole print, also while a spot of it is looked at.
+    fn home_camera(&self) -> Camera {
+        self.inspect.home.unwrap_or(self.camera)
+    }
+
+    /// Back from a spot to the whole print.
+    fn look_away(&mut self) {
+        self.inspect.select(None, &Default::default(), &mut self.camera);
+    }
+
+    /// Shows an entry of the inspection, or the whole print.
+    pub fn look_at(&mut self, item: Option<inspect::Item>) {
+        let Some(found) = self.inspection() else { return self.look_away() };
+        self.inspect.select(item, &found.report, &mut self.camera);
+    }
+
+    /// Goes through the list of the inspection.
+    pub fn look_further(&mut self, by: isize) {
+        if let Some(found) = self.inspection() {
+            self.inspect.step(by, &found.report, &mut self.camera);
+        }
+    }
+
+    fn inspect_keys(&mut self, ctx: &egui::Context) {
+        let pressed = |k: egui::Key| ctx.input(|i| i.key_pressed(k));
+        if pressed(egui::Key::N) {
+            self.look_further(1);
+        }
+        if pressed(egui::Key::P) {
+            self.look_further(-1);
+        }
+        if pressed(egui::Key::X) && self.inspect.selected.is_some() {
+            self.inspect.cut = !self.inspect.cut;
+        }
+        if pressed(egui::Key::Escape) && self.export.is_none() {
+            self.look_away();
+        }
+    }
+
+    fn left_inspect(&mut self, ui: &mut Ui) {
+        let found = self.inspection();
+        let status = inspect::Status {
+            loaded: self.doc.is_some(),
+            simulated: self.sim.is_on(),
+            busy: self.load.is_some() || self.rebuild.is_some() || self.assembly.job.is_some(),
+            assembly: self.doc.as_ref().and_then(|d| d.assembly.as_ref()).map(|_| self.assembly.shown),
+        };
+        match inspect::panel(ui, &mut self.inspect, found.as_deref(), &status) {
+            Some(inspect::Action::Select(item)) => self.look_at(item),
+            Some(inspect::Action::Step(by)) => self.look_further(by),
+            Some(inspect::Action::TurnOnSimulation) => {
+                self.sim.switch(true);
+                self.sim_changed(true);
+            }
+            Some(inspect::Action::ShowAssembly) => self.show_assembly(true),
+            None => {}
+        }
+    }
+
+    /// The rings over the picture, and the measures of the line under the pointer.
+    fn inspect_view(&mut self, ui: &mut Ui, rect: Rect, scene: &Scene, response: &egui::Response) {
+        let Some(found) = self.inspection() else { return };
+        let Some(view) = self.sv.viewport() else { return };
+        let Some(frame) = view.last_frame() else { return };
+        let click = response.clicked().then(|| response.interact_pointer_pos()).flatten();
+        let ppp = ui.ctx().pixels_per_point();
+        let ray = response
+            .hover_pos()
+            .filter(|_| !response.dragged() && ui.input(|i| i.pointer.is_still()))
+            .and_then(|p| view.ray(scene, [(p.x - rect.min.x) * ppp, (p.y - rect.min.y) * ppp]));
+        if let Some(item) = inspect::overlay(ui, rect, &frame, &self.inspect, &found, click) {
+            self.look_at(Some(item));
+        }
+        if let Some(lines) = ray.and_then(|(o, d)| inspect::measures(&found, o, d, self.view.hidden_features)) {
+            response.clone().on_hover_ui_at_pointer(|ui| {
+                lines.iter().for_each(|l| _ = theme::label(ui, l, Type::Hud, tok::INK));
+            });
         }
     }
 
@@ -1176,10 +1333,19 @@ impl App {
                 Page::Filaments => self.left_library(ui),
                 Page::Camera => self.left_camera(ui),
                 Page::Simulation => self.left_simulation(ui),
+                Page::Inspect => self.left_inspect(ui),
             }
         });
+        if self.page != Page::Inspect && self.inspect.selected.is_some() {
+            self.look_away();
+        }
+        // The page and its panel change what is shown and how.
+        self.push_setting();
+        if self.pushed_view != Some(self.shown_view()) {
+            self.push_view();
+        }
         egui::CentralPanel::default().frame(Frame::NONE.fill(tok::BG)).show(ui, |ui| match self.page {
-            Page::View | Page::Camera | Page::Simulation => self.main_view(ui),
+            Page::View | Page::Camera | Page::Simulation | Page::Inspect => self.main_view(ui),
             Page::Filaments => self.main_library(ui),
         });
         // Hairlines between header/left/footer.
@@ -1251,6 +1417,12 @@ impl App {
                 self.set_scene(def);
             }
         }
+        if self.page == Page::Inspect {
+            self.inspect_keys(ctx);
+        }
+        if pressed(egui::Key::I) {
+            self.page = if self.page == Page::Inspect { Page::View } else { Page::Inspect };
+        }
         if pressed(egui::Key::A) {
             self.show_assembly(!self.assembly.shown);
         }
@@ -1283,7 +1455,7 @@ impl App {
 
     /// The tab of the view. The parts of an assembly lie in any direction, so it has no layers to cut at.
     fn shown_tab(&self) -> Tab {
-        if self.assembly.shown { Tab::View } else { self.tab }
+        if self.assembly.shown || self.page == Page::Inspect { Tab::View } else { self.tab }
     }
 
     /// What the header says about the print.
@@ -1324,11 +1496,11 @@ impl App {
         theme::vrule(ui, x, rect.min.y, rect.max.y);
         x += 20.0;
         // Page cells.
-        let cells_rect = Rect::from_min_size(Pos2::new(x, cy - m::CONTROL_H * 0.5), Vec2::new(420.0, m::CONTROL_H));
+        let cells_rect = Rect::from_min_size(Pos2::new(x, cy - m::CONTROL_H * 0.5), Vec2::new(520.0, m::CONTROL_H));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cells_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        let pages = [Page::View, Page::Filaments, Page::Camera, Page::Simulation];
+        let pages = [Page::View, Page::Filaments, Page::Camera, Page::Simulation, Page::Inspect];
         let sel = pages.iter().position(|p| *p == self.page);
-        if let Some(i) = theme::cells(&mut child, &["VIEW", "FILAMENTS", "CAMERA", "SIMULATION"], sel, false) {
+        if let Some(i) = theme::cells(&mut child, &["VIEW", "FILAMENTS", "CAMERA", "SIMULATION", "INSPECT"], sel, false) {
             self.page = pages[i];
         }
         x = child.min_rect().max.x + 20.0;
@@ -1812,7 +1984,7 @@ impl App {
         if open {
             theme::hud(ui, "COLOUR BY", tok::MUTED);
             let sel = match self.view.color_by {
-                ColorBy::Filament => 0,
+                ColorBy::Filament | ColorBy::Findings => 0,
                 ColorBy::Feature => 1,
                 ColorBy::LayerTime => 2,
             };
@@ -2017,11 +2189,12 @@ impl App {
         let no = match self.page {
             Page::Camera => "03",
             Page::Simulation => "02",
+            Page::Inspect => "04",
             _ => "06",
         };
         theme::eyebrow(&mut c, no, "RENDER");
         let mut rc = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        if !self.assembly.shown || self.calibrating {
+        if self.page != Page::Inspect && (!self.assembly.shown || self.calibrating) {
             let tabs = [Tab::View, Tab::Layers];
             let tsel = if self.page == Page::Simulation && self.calibrating { None } else { tabs.iter().position(|t| *t == self.tab) };
             if let Some(i) = theme::cells(&mut rc, &["VIEW", "LAYERS"], tsel, false) {
@@ -2079,12 +2252,20 @@ impl App {
             // The still image needs the GPU; keep the last viewport image meanwhile.
             self.sv.paused = self.export.is_some();
             self.sv.denoise = true;
-            let r = self.sv.show_in(ui, img_rect, &scene, &mut self.camera, &mut self.light);
-            if r.focused.is_some() {
+            #[cfg(test)]
+            {
+                self.picture = Some(img_rect);
+            }
+            let mut lamp = self.lamp();
+            let r = self.sv.show_in(ui, img_rect, &scene, &mut self.camera, lamp.as_mut().unwrap_or(&mut self.light));
+            // The setting of the INSPECT page is not the user's.
+            if r.focused.is_some() && self.page != Page::Inspect {
                 self.setting = scene.setting();
                 self.push_setting();
             }
-            if let Some(h) = r.hover
+            if self.page == Page::Inspect {
+                self.inspect_view(ui, img_rect, &scene, &r.response);
+            } else if let Some(h) = r.hover
                 && ui.input(|i| i.pointer.is_still())
             {
                 let fname = self.filaments.get(h.filament as usize).map(|f| f.name.clone()).unwrap_or_default();
@@ -2099,10 +2280,11 @@ impl App {
                 self.layer_rail(ui, Rect::from_min_max(Pos2::new(img_rect.max.x, vrect.min.y), vrect.max));
             }
             // Icon buttons in the view's top-right corner.
-            let w = if self.assembly.shown { m::CONTROL_H } else { 2.0 * m::CONTROL_H + 8.0 };
+            let layers = !self.assembly.shown && self.page != Page::Inspect;
+            let w = if !layers { m::CONTROL_H } else { 2.0 * m::CONTROL_H + 8.0 };
             let ir = Rect::from_min_size(Pos2::new(img_rect.max.x - 12.0 - w, img_rect.min.y + 12.0), Vec2::new(w, m::CONTROL_H));
             let mut ic = ui.new_child(egui::UiBuilder::new().max_rect(ir).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            if !self.assembly.shown && theme::icon_button(&mut ic, Icon::Layers, "Layers").clicked() {
+            if layers && theme::icon_button(&mut ic, Icon::Layers, "Layers").clicked() {
                 self.tab = if self.tab == Tab::Layers { Tab::View } else { Tab::Layers };
             }
             if theme::icon_button(&mut ic, Icon::Fit, "Hero camera (Home)").clicked() {
@@ -2115,6 +2297,13 @@ impl App {
         }
         // Hint line.
         let hint = "DRAG ORBITS · SHIFT-DRAG MOVES THE LIGHT · RIGHT-DRAG PANS · SCROLL ZOOMS · ALT-CLICK FOCUSES · DOUBLE-CLICK RESETS";
+        let hint = match (self.page, self.inspect.selected) {
+            (Page::Inspect, None) => {
+                "CLICK A RING TO LOOK AT IT · N / P NEXT AND PREVIOUS · POINT AT A LINE TO MEASURE IT · DRAG ORBITS · SCROLL ZOOMS"
+            }
+            (Page::Inspect, Some(_)) => "N / P NEXT AND PREVIOUS · X CUTS IT OPEN · ESC GOES BACK · POINT AT A LINE TO MEASURE IT · DRAG ORBITS",
+            _ => hint,
+        };
         let hint = theme::truncated(ui, hint, Type::Hud, full.width());
         theme::text_at(ui, Pos2::new(full.min.x, full.max.y - hint_h * 0.5 + 4.0), Align2::LEFT_CENTER, &hint, Type::Hud, tok::FAINT);
     }

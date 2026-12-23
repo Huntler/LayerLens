@@ -4,12 +4,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use layerlens_beads::{self as beads, Bead, BeadPrint, BuildOptions, Group};
+use layerlens_beads::{self as beads, Bead, BeadPrint, BuildOptions, Bvh, Group};
 use layerlens_gcode::{Cancel, Progress, Toolpaths};
 use layerlens_optics::Filament;
 use layerlens_render::{Scene, Setting, wgpu};
 use layerlens_simulate::{self as simulate, Laying, config::SimConfig};
 use layerlens_voxel::Volume;
+
+use crate::inspect::Inspection;
 
 /// The simulation as the app holds it: the switch, the config and the file it came from.
 #[derive(Clone, Debug, Default)]
@@ -143,6 +145,13 @@ pub struct Target<'a> {
 }
 
 impl Target<'_> {
+    /// A scene of a simulated print that was looked over.
+    pub fn inspected(self, volume: Arc<Volume>, found: &Inspection) -> Scene {
+        let empty = Bvh::default();
+        let bvh = found.prints.first().map_or(&empty, |p| &*p.bvh);
+        Scene::with_beads(self.device, self.queue, volume, bvh, self.filaments, self.setting)
+    }
+
     /// A scene of the simulated beads, or of the plain voxels without them.
     pub fn scene(self, volume: Arc<Volume>, print: Option<&BeadPrint>, cancel: &Cancel) -> Result<Scene, String> {
         let Some(print) = print else {

@@ -45,11 +45,13 @@ pub struct Shot {
     pub saving: bool,
     /// The assembly instead of the plate.
     pub assembly: bool,
+    /// The entry of the INSPECT page to look at, from 1; 0 for the whole print.
+    pub item: usize,
     pub sim: Sim,
 }
 
 pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, String)> {
-    let Shot { size, page, calibrating, step, advanced, scale, saving, assembly, sim } = shot;
+    let Shot { size, page, calibrating, step, advanced, scale, saving, assembly, item, sim } = shot;
     let rs = gpu().map_err(|e| (EXIT_GPU, format!("No usable GPU: {e}.")))?;
     let ctx = egui::Context::default();
     let mut app = App::with_scenes(&ctx, rs.clone(), true, &[]);
@@ -72,6 +74,7 @@ pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, S
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(size[0] as f32, size[1] as f32));
     let mut output = None;
     let mut t0 = std::time::Instant::now();
+    let mut looked = item == 0;
     // Run frames until the viewport has converged (or a time limit), so the screenshot shows a finished render.
     for frame in 0..400 {
         let mut input = egui::RawInput { screen_rect: Some(screen), time: Some(frame as f64 / 60.0 + 10.0), ..Default::default() };
@@ -83,6 +86,11 @@ pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, S
                 return Err((EXIT_INPUT, "The file has no assembly.".into()));
             }
             t0 = std::time::Instant::now(); // the limit is for the picture
+        }
+        if !looked && frame > 1 && app.inspection().is_some() {
+            looked = true;
+            (0..item).for_each(|_| app.look_further(1));
+            ctx.request_repaint();
         }
         if saving && frame == 2 {
             // Start a real export to a scratch file and capture the UI while it runs.
@@ -229,6 +237,70 @@ mod tests {
         app.show_assembly(true);
         assert!(!app.assembly.shown && app.shown_scene().is_some());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Looking at a flaw moves the camera, the lens and the view, and leaves all of them as they were.
+    #[test]
+    fn an_inspection_leaves_no_trace() {
+        let Ok(rs) = gpu() else { return };
+        let print = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../layerlens-engine/demo_assets/overhang-fail.gcode.3mf");
+        if !print.exists() {
+            return;
+        }
+        let ctx = egui::Context::default();
+        let mut app = App::with_scenes(&ctx, rs, true, &[]);
+        app.sim.config.enabled = true;
+        app.sim.config.method = layerlens_simulate::config::Method::Fast;
+        app.sim.switch(true);
+        app.open(print, None);
+        frame(&ctx, &mut app);
+        app.setting.options_mut().lens.dof = true;
+        app.camera.yaw = 0.9;
+        frame(&ctx, &mut app);
+        let (camera, setting, view, light) = (app.camera, app.setting.clone(), app.view, app.light);
+        let scene = |app: &App| app.shown_scene().map(|s| (s.view(), s.setting())).expect("a scene");
+        let before = scene(&app);
+
+        app.page = Page::Inspect;
+        frame(&ctx, &mut app);
+        let found = app.inspection().expect("looked over");
+        assert!(found.report.count(layerlens_inspect::Severity::Severe) > 0, "the slab hangs in the air");
+        app.look_further(1);
+        frame(&ctx, &mut app);
+        let (shown, lens) = scene(&app);
+        assert!(shown.frame.is_some() && shown.color_by == layerlens_render::ColorBy::Findings && !lens.options().lens.dof);
+        assert!(app.camera != camera && app.setting == setting && app.view == view);
+
+        // Back, and a click on the ring of the worst one leads there again.
+        app.look_at(None);
+        for _ in 0..3 {
+            frame(&ctx, &mut app);
+        }
+        let shown = app.shown_scene().expect("a scene").clone();
+        let drawn = app.sv.viewport().expect("drawn");
+        let at = drawn.last_frame().and_then(|f| f.project(found.report.findings[0].at)).expect("in front");
+        let (o, d) = drawn.ray(&shown, at).expect("a ray");
+        let lines = crate::inspect::measures(&found, o, d, 0).expect("a line there");
+        assert!(lines.iter().any(|l| l.starts_with("LAYER")) && lines.iter().any(|l| l.starts_with("WIDTH")), "{lines:?}");
+        let rect = app.picture.expect("shown");
+        let pos = rect.min + egui::Vec2::new(at[0], at[1]) / ctx.pixels_per_point();
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for events in [vec![egui::Event::PointerMoved(pos)], vec![button(true)], vec![button(false)], vec![]] {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1200.0, 700.0));
+            let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| app.ui(ui));
+        }
+        assert!(app.inspect.selected.is_some(), "the click chose nothing");
+
+        app.page = Page::View;
+        frame(&ctx, &mut app);
+        assert!(app.camera == camera && app.setting == setting && app.view == view && app.light == light);
+        assert!(scene(&app) == before);
+        // Without a simulation there is nothing to inspect.
+        app.sim.switch(false);
+        app.set_model_rotation(90.0);
+        app.page = Page::Inspect;
+        frame(&ctx, &mut app);
+        assert!(app.inspection().is_none() && app.inspect.selected.is_none());
     }
 
     #[test]

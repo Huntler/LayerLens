@@ -27,18 +27,19 @@ layerlens                                        # GUI
 layerlens ../layerlens-engine/demo_assets/benchy-medium.gcode.3mf    # GUI with a file
 layerlens render ../layerlens-engine/demo_assets/multi-color-big.gcode.3mf --out fox.png --size 2048x2048 --samples 512 --setting studio
 layerlens info ../layerlens-engine/demo_assets/cube-simple.gcode.3mf --json
+layerlens inspect project.gcode.3mf --assembly   # flaws, and how the parts fit (--json for scripts)
 layerlens scenes                                 # list and validate scenes
 layerlens screenshot ../layerlens-engine/demo_assets/benchy-medium.gcode.3mf --out ui.png --advanced   # offscreen GUI capture
 ```
 
 GUI: drag orbits, Shift-drag moves the light, right/middle-drag pans, scroll zooms, double-click resets, Alt-click (or PICK IN VIEW)
 focuses. ⌘/Ctrl+O open, ⌘/Ctrl+S save scene (`.lens`), ⌘/Ctrl+⇧+S save as, ⌘/Ctrl+E save image, `1`…`9`
-scene, `[` `]` layers (LAYERS tab), `A` assembly, Home hero camera.
+scene, `[` `]` layers (LAYERS tab), `A` assembly, `I` inspect, Home hero camera.
 
 A sliced project with several plates has two views, switched with PLATES / ASSEMBLY above the picture or with `A`. PLATES
 shows one plate as it is printed. ASSEMBLY prints every plate with the same simulation, one after the other, takes the
 objects off it and puts them together the way the slicer's assembly view has them; the parts appear as they are
-finished. Wipe towers, skirts, supports and strings are left out, and a part has its filament's own colour: nothing
+finished. Wipe towers, skirts, supports and strings are left out, fallen plastic stays, and a part has its filament's own colour: nothing
 shines through thin layers there. On the command line: `layerlens render project.gcode.3mf --assembly --out all.png`.
 
 The CAMERA page (window header) holds the lens and focal length, depth of field, what is in focus and the vignette,
@@ -51,6 +52,14 @@ file also remembers whether the simulation is on.
 METHOD chooses how it works. PROCESS, the default, follows the printer move by move: nozzle pressure, the room each line
 finds, heat, and what sagged before. The print grows in the view while it is simulated, which takes from a second to
 half a minute. FAST adds the effects to the finished print and is done in a second or two.
+
+The INSPECT page (window header, or `I`) shows what is wrong with the simulated print: fallen, sagging, lifted or shifted lines,
+too little or too much plastic, seams, rough tops and strings. They are found when the simulation is done, coloured on the
+grey print and marked with rings. A click on a ring or a line of the list goes there; `N` and `P` go through the list, `X` cuts
+the print open at the spot, Esc goes back. Pointing at a line measures it against the plan. In the ASSEMBLY view the page also
+measures how the parts fit: the gap as planned and as printed, the overlap that is left at the best place, and the play along
+each axis. The sliders set what counts as tight, clashing, loose or open. The limits are estimates,
+not checked against real prints yet.
 
 The FILAMENTS page (window header) holds the filament library. NEW and DELETE edit it, and ⌘/Ctrl- or Shift-click
 chooses several filaments to EXPORT to a TOML file; IMPORT reads such files back, several at once, and asks about the

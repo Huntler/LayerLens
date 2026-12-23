@@ -452,7 +452,7 @@ impl LensScene {
                 hidden: Feature::ALL.into_iter().filter(|f| state.view.is_hidden(*f)).map(|f| feature_slug(f).to_string()).collect(),
                 color_by: Some(
                     match state.view.color_by {
-                        render::ColorBy::Filament => "filament",
+                        render::ColorBy::Filament | render::ColorBy::Findings => "filament",
                         render::ColorBy::Feature => "feature",
                         render::ColorBy::LayerTime => "layer-time",
                     }

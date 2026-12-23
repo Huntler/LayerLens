@@ -3,12 +3,14 @@
 
 use std::sync::{Arc, Mutex};
 
-use layerlens_beads::{self as beads, Bvh, Part, Placement};
+use layerlens_beads::{self as beads, BeadPrint, Part, Placement};
 use layerlens_gcode::{self as gcode, AssemblyPart, Bounds, Cancel, Progress, Toolpaths};
+use layerlens_inspect::{FitPart, Report, look_again, measure};
 use layerlens_optics::Filament;
 use layerlens_render::{Scene, Setting, wgpu};
 use layerlens_simulate::config::SimConfig;
 
+use crate::inspect::{self, Inspection};
 use crate::jobs::Job;
 use crate::sim;
 
@@ -34,6 +36,20 @@ pub struct Built {
     pub used: [bool; 16],
     /// Names of parts that are not in the G-code.
     pub missing: Vec<String>,
+    /// Flaws of the parts, and how they fit.
+    pub inspection: Inspection,
+}
+
+/// The share of the bar that the printing takes; the rest is measuring.
+const PRINTING: f32 = 0.95;
+
+/// Whether most of a part is made of something soft.
+fn is_soft(print: &BeadPrint, paths: &Toolpaths) -> bool {
+    let mut beads = [0usize; 16];
+    print.beads.iter().for_each(|b| beads[usize::from(b.filament & 15)] += 1);
+    let most = (0..16).max_by_key(|i| beads[*i]).unwrap_or(0);
+    let kind = paths.tools.get(most).and_then(|t| t.kind.as_deref()).unwrap_or_default().to_ascii_uppercase();
+    ["TPU", "TPE", "TPC", "PEBA", "FLEX", "EVA"].iter().any(|k| kind.contains(k))
 }
 
 /// A plate with the parts on it.
@@ -64,6 +80,8 @@ pub fn build(req: &Request, progress: &dyn Progress, cancel: &Cancel, show: &mut
     let mut scene = Scene::assembly(&req.device, &req.queue, stage, &req.filaments, req.setting.clone());
     show(&scene);
     let mut done: Vec<Part> = Vec::new();
+    let mut fits: Vec<FitPart> = Vec::new();
+    let mut inspection = Inspection { report: Report::default(), prints: Vec::new(), plans: Vec::new(), names: Vec::new() };
     let mut used = [false; 16];
     let count = plates.len() as f32;
     for (i, plate) in plates.drain(..).enumerate() {
@@ -75,17 +93,26 @@ pub fn build(req: &Request, progress: &dyn Progress, cancel: &Cancel, show: &mut
                 *m = m.max(f.clamp(0.0, 1.0));
                 *m
             });
-            progress.report(&label, (i as f32 + f) / count);
+            progress.report(&label, (i as f32 + f) / count * PRINTING);
         };
         report("", 0.0);
         let print = match &req.sim {
             Some(config) => sim::print(&plate.paths, config, 0.0, &report, cancel)?,
             None => beads::nominal(&plate.paths),
         };
-        for (part, own) in plate.parts.iter().zip(print.split(&plate.boxes)) {
+        let plans = beads::nominal(&plate.paths).split(&plate.boxes);
+        for ((part, mut own), plan) in plate.parts.iter().zip(print.split(&plate.boxes)).zip(plans) {
             own.beads.iter().for_each(|b| used[usize::from(b.filament & 15)] = true);
-            let bvh: Bvh = beads::build(&own, &Default::default(), cancel).ok_or("cancelled")?;
-            done.push(Part { bvh: Arc::new(bvh), placement: Placement(part.placement).moved(offset) });
+            let placement = Placement(part.placement).moved(offset);
+            let mut looked = inspect::look_over(&mut own, &plan, &(), cancel)?;
+            let at = done.len() as u32;
+            inspection.report.findings.extend(looked.report.findings.drain(..).map(|f| f.placed(at, &placement)));
+            inspection.names.push(part.name.clone());
+            let (plan, layers) = looked.plans.remove(0);
+            let print = Part { placement, ..looked.prints.remove(0) };
+            fits.push(FitPart { plan: Part { bvh: plan.clone(), placement }, print: print.clone(), flexible: is_soft(&own, &plate.paths) });
+            inspection.plans.push((plan, layers));
+            done.push(print);
         }
         if cancel.is_cancelled() {
             return Err("cancelled".into());
@@ -93,7 +120,13 @@ pub fn build(req: &Request, progress: &dyn Progress, cancel: &Cancel, show: &mut
         scene = scene.with_parts(&req.device, done.clone()).ok_or("it does not fit this GPU")?;
         show(&scene);
     }
-    Ok(Built { scene, used, missing })
+    let measuring = |stage: &str, f: f32| progress.report(stage, PRINTING + (1.0 - PRINTING) * f);
+    inspection.report.joints = measure(&fits, &measuring, cancel).ok_or("cancelled")?;
+    // Put together, the parts stand in each other's way; a flaw is as bad as on its own.
+    look_again(&done, &mut inspection.report.findings);
+    inspection.report.sort();
+    inspection.prints = done;
+    Ok(Built { scene, used, missing, inspection })
 }
 
 /// Reads all plates with parts first: their boxes tell how large the assembly gets.
@@ -129,6 +162,8 @@ pub struct State {
     pub scene: Option<Scene>,
     /// The filaments it uses, known at the end.
     pub used: Option<[bool; 16]>,
+    /// What is wrong with it, known at the end.
+    pub inspection: Option<Arc<Inspection>>,
     /// What `scene` or the running job is built with.
     pub key: Option<Key>,
     pub job: Option<Job<Built>>,
@@ -151,6 +186,7 @@ impl State {
         self.stop();
         self.key = Some((req.sim.clone(), req.filament_diameter));
         self.used = None;
+        self.inspection = None;
         let (live, redraw) = (self.live.clone(), repaint.clone());
         let work = move |progress: &dyn Progress, cancel: &Cancel| {
             build(&req, progress, cancel, &mut |scene| {
@@ -237,6 +273,11 @@ pub mod tests {
         };
         let built = build(&req, &forward, &Cancel::new(), &mut |_| shown += 1).expect("builds");
         assert_eq!(shown, 3, "the empty stage, then once per plate");
+        // The second one stands on the first.
+        let found = &built.inspection;
+        assert_eq!(found.names, ["Base", "Top"]);
+        let [joint] = &found.report.joints[..] else { panic!("{} joints", found.report.joints.len()) };
+        assert!(joint.parts == [0, 1] && joint.print.press < 0.05 && joint.normal[2] > 0.9, "{joint:?}");
         assert!(built.missing.is_empty() && built.used[0] && !built.used[1]);
         let b = built.scene.bounds();
         // 6 mm lying, 20 mm standing on it.

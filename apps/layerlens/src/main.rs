@@ -7,6 +7,7 @@ mod calibrate;
 mod camera;
 mod cli;
 mod filaments;
+mod inspect;
 mod jobs;
 mod lens;
 mod load;
@@ -25,6 +26,7 @@ fn main() {
     let code = match args.first().map(String::as_str) {
         Some("render") => cli::render(&args[1..]),
         Some("info") => cli::info(&args[1..]),
+        Some("inspect") => cli::inspect(&args[1..]),
         Some("scenes") => cli::scenes(&args[1..]),
         Some("looks") => cli::looks(&args[1..]),
         Some("screenshot") => cli::screenshot(&args[1..]),
