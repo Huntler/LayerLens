@@ -295,7 +295,7 @@ mod tests {
         let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
         let mut decision = None;
         // The popup draws its own centred area, so the root ui stays empty.
-        let _ = ctx.run_ui(input, |_ui| decision = popup(ctx, library, import));
+        ctx.run_ui(input, |_ui| decision = popup(ctx, library, import)).drop_without_applying_deltas();
         decision
     }
 

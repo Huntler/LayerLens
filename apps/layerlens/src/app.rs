@@ -169,6 +169,33 @@ pub struct App {
     keeper: Keeper,
     /// The import waiting for its conflicts to be decided in the popup.
     import: Option<filaments::Import>,
+    /// The scene without a print, shown until a file is open.
+    bare: Scene,
+}
+
+/// A volume holding no plastic: one empty brick on the bed.
+fn empty_volume() -> Volume {
+    Volume {
+        requested: Resolution::Standard,
+        resolution: Resolution::Standard,
+        r: 0.2,
+        nozzle: 0.4,
+        origin: [0.0, 0.0],
+        dims: [8, 8, 1],
+        brick_dims: [1, 1, 1],
+        layers: vec![[0.2, 0.2]],
+        layer_time: vec![0.0],
+        brick_grid: vec![0],
+        masks: Vec::new(),
+        solid_masks: Vec::new(),
+        offsets: Vec::new(),
+        attrs: Vec::new(),
+        mips: vec![0],
+        stats: Default::default(),
+        downgrade: None,
+        filament_count: 0,
+        wires: Vec::new(),
+    }
 }
 
 /// The library selection and marks after a click on row `i`. A plain click selects one row and clears the
@@ -266,6 +293,8 @@ impl App {
         let library_path = if headless { None } else { library_path() };
         let library = library_path.as_deref().and_then(|p| Library::load_merged(p).ok()).unwrap_or_else(Library::builtin);
         let ctx2 = ctx.clone();
+        let setting = Setting::studio();
+        let bare = Scene::new(&rs.device, &rs.queue, &empty_volume(), &[], setting.clone());
         let mut sv = SceneView::new(rs.clone());
         sv.style.overlay_font = Type::Hud.font();
         sv.style.overlay_spacing = Type::Hud.spacing();
@@ -282,7 +311,7 @@ impl App {
             status: (StatusKind::Ready, "READY".into(), String::new()),
             camera: Camera::default(),
             light: Light::default(),
-            setting: Setting::studio(),
+            setting,
             view: View::default(),
             resolution: Resolution::Standard,
             sim: Sim::default(),
@@ -325,6 +354,7 @@ impl App {
             look_strength: 1.0,
             keeper: Keeper::default(),
             import: None,
+            bare,
         }
     }
 
@@ -906,13 +936,18 @@ impl App {
         }
     }
 
+    /// The print's scene, or the bare scene while no file is open.
+    fn shown(&self) -> &Scene {
+        self.doc.as_ref().map_or(&self.bare, |d| &d.scene)
+    }
+
     fn push_setting(&mut self) {
-        if let Some(doc) = &self.doc
-            && self.last_scene_setting.as_ref() != Some(&self.setting)
-        {
-            doc.scene.set_setting(&self.rs.device, &self.rs.queue, self.setting.clone());
+        if self.last_scene_setting.as_ref() != Some(&self.setting) {
+            let scene = self.shown();
+            scene.set_setting(&self.rs.device, &self.rs.queue, self.setting.clone());
+            let err = scene.setting_error();
             self.last_scene_setting = Some(self.setting.clone());
-            match doc.scene.setting_error() {
+            match err {
                 Some(e) => self.error("SCENE ERROR", format!("{e}. Showing a fallback until it is fixed.")),
                 None if self.status.1 == "SCENE ERROR" => self.status = (StatusKind::Ready, "READY".into(), String::new()),
                 None => {}
@@ -956,7 +991,7 @@ impl App {
             // Keep the user's options; take the new definition.
             self.setting = Setting { def, options: self.setting.options };
             self.push_setting();
-            if self.doc.as_ref().is_some_and(|d| d.scene.setting_error().is_none()) {
+            if self.shown().setting_error().is_none() {
                 self.status = (StatusKind::Ready, "SCENE RELOADED".into(), self.setting.id().to_string());
             }
         }
@@ -1978,8 +2013,8 @@ impl App {
             _ => 0.0,
         };
         let img_rect = Rect::from_min_max(vrect.min, Pos2::new(vrect.max.x - side_w, vrect.max.y));
-        if let Some(doc) = &self.doc {
-            let scene = doc.scene.clone();
+        {
+            let scene = self.shown().clone();
             self.sv.max_samples = self.preview_samples();
             // The still image needs the GPU; keep the last viewport image meanwhile.
             self.sv.paused = self.export.is_some();
@@ -1997,8 +2032,7 @@ impl App {
                     theme::label(ui, &format!("LAYER {} · {} · {}", h.layer + 1, h.feature.label(), fname.to_uppercase()), Type::Hud, tok::INK);
                 });
             }
-            if self.tab == Tab::Layers {
-                let _ = &scene;
+            if self.tab == Tab::Layers && self.doc.is_some() {
                 self.layer_rail(ui, Rect::from_min_max(Pos2::new(img_rect.max.x, vrect.min.y), vrect.max));
             }
             // Icon buttons in the view's top-right corner.
@@ -2006,14 +2040,15 @@ impl App {
                 Pos2::new(img_rect.max.x - 12.0 - 2.0 * m::CONTROL_H - 8.0, img_rect.min.y + 12.0),
                 Vec2::new(2.0 * m::CONTROL_H + 8.0, m::CONTROL_H),
             );
-            let mut ic = ui.new_child(egui::UiBuilder::new().max_rect(ir).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            if theme::icon_button(&mut ic, Icon::Layers, "Layers").clicked() {
-                self.tab = if self.tab == Tab::Layers { Tab::View } else { Tab::Layers };
-            }
+            let mut ic = ui.new_child(egui::UiBuilder::new().max_rect(ir).layout(egui::Layout::right_to_left(egui::Align::Center)));
             if theme::icon_button(&mut ic, Icon::Fit, "Hero camera (Home)").clicked() {
                 self.camera = Camera::hero_for(&self.setting.def);
             }
-        } else {
+            if self.doc.is_some() && theme::icon_button(&mut ic, Icon::Layers, "Layers").clicked() {
+                self.tab = if self.tab == Tab::Layers { Tab::View } else { Tab::Layers };
+            }
+        }
+        if self.doc.is_none() {
             self.empty_state(ui, img_rect);
         }
         // Hint line.
@@ -2108,6 +2143,8 @@ impl App {
     fn empty_state(&mut self, ui: &mut Ui, rect: Rect) {
         let c = rect.center();
         let loading = self.load.as_ref().map(|j| j.progress());
+        // A plate behind the prompt keeps it readable over the scene.
+        ui.painter().rect_filled(Rect::from_center_size(Pos2::new(c.x, c.y + 14.0), Vec2::new(360.0, 180.0)), 0.0, tok::SUNKEN.gamma_multiply(0.85));
         theme::text_at(ui, Pos2::new(c.x, c.y - 40.0), Align2::CENTER_CENTER, "Drop a G-code file", Type::Display(26), tok::INK_STRONG);
         theme::text_at(ui, Pos2::new(c.x, c.y - 6.0), Align2::CENTER_CENTER, "or open one · .gcode · .gcode.3mf · .lens", Type::Body, tok::MUTED);
         let bw = theme::text_size(ui, "OPEN", Type::Label).x + 2.0 * m::BUTTON_PAD;
@@ -2375,5 +2412,15 @@ mod tests {
         assert_eq!(app.library.filaments[0].td_mm, own.td_mm + 1.0);
         assert_eq!(app.status.2, "1 added, 1 overwritten");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn the_scene_shows_without_a_file() {
+        let Ok(rs) = crate::screenshot::gpu() else { return };
+        let ctx = egui::Context::default();
+        let mut app = App::with_scenes(&ctx, rs, true, &[]);
+        assert!(app.doc.is_none());
+        app.set_scene(app.catalog.get("bed").expect("bed"));
+        assert_eq!(app.shown().setting().id(), "bed");
+        assert!(app.shown().setting_error().is_none());
     }
 }

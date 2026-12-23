@@ -90,18 +90,17 @@ pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, S
             app.start_export(std::env::temp_dir().join("layerlens-screenshot-export.png"));
         }
         let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
-        let done = app.doc.is_none() || frame > 3 && !ctx.has_requested_repaint();
-        let keep_textures = output.is_none();
-        let _ = keep_textures;
+        let done = frame > 3 && !ctx.has_requested_repaint();
         output = Some(out_frame);
         // Textures must be uploaded every frame (font atlas deltas).
-        if let Some(o) = &output {
+        if let Some(o) = &mut output {
             let mut r = rs.renderer.write();
             for (id, deltas) in &o.textures_delta.set {
                 for delta in deltas {
                     r.update_texture(&rs.device, &rs.queue, *id, delta);
                 }
             }
+            o.textures_delta.clear();
         }
         let mid_export = saving && frame > 2 && app.export_progress().is_some_and(|(f, _)| f > 0.25);
         if mid_export || (!saving && done && frame > 2) || t0.elapsed().as_secs() > 60 {
@@ -184,7 +183,7 @@ mod tests {
     /// One frame of the app.
     fn frame(ctx: &egui::Context, app: &mut App) {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1200.0, 700.0));
-        let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| app.ui(ui));
+        ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| app.ui(ui)).drop_without_applying_deltas();
     }
 
     #[test]
@@ -209,7 +208,7 @@ mod tests {
         let send = |app: &mut App, event| {
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1200.0, 700.0));
             let input = egui::RawInput { screen_rect: Some(screen), events: vec![event], ..Default::default() };
-            let _ = ctx.run_ui(input, |ui| app.ui(ui));
+            ctx.run_ui(input, |ui| app.ui(ui)).drop_without_applying_deltas();
         };
         // PLATE WIDTH is the first slider; look for it from the top.
         for y in (140..220).step_by(8) {
