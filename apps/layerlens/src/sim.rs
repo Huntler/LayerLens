@@ -2,13 +2,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
-use layerlens_beads::{self as beads, BeadPrint};
+use layerlens_beads::{self as beads, Bead, BeadPrint, BuildOptions, Group};
 use layerlens_gcode::{Cancel, Progress, Toolpaths};
 use layerlens_optics::Filament;
 use layerlens_render::{Scene, Setting, wgpu};
-use layerlens_simulate::{self as simulate, config::SimConfig};
+use layerlens_simulate::{self as simulate, Laying, config::SimConfig};
 use layerlens_voxel::Volume;
 
 /// The simulation as the app holds it: the switch, the config and the file it came from.
@@ -116,7 +116,19 @@ fn read(file: &Path) -> Result<(SimConfig, Vec<String>), String> {
 /// Simulates `paths`, which must be unrotated (the simulation needs the machine's axes), then turns the beads the
 /// way [`Toolpaths::rotate_z`] turns the toolpaths.
 pub fn print(paths: &Toolpaths, config: &SimConfig, rotation_deg: f32, progress: &dyn Progress, cancel: &Cancel) -> Result<BeadPrint, String> {
-    let mut print = simulate::simulate(paths, config, progress, cancel).map_err(|e| e.to_string())?;
+    print_live(paths, config, rotation_deg, progress, cancel, &mut |_| ())
+}
+
+/// Like [`print`]; `show` sees every layer while it grows, not turned yet.
+pub fn print_live(
+    paths: &Toolpaths,
+    config: &SimConfig,
+    rotation_deg: f32,
+    progress: &dyn Progress,
+    cancel: &Cancel,
+    show: &mut dyn FnMut(Laying),
+) -> Result<BeadPrint, String> {
+    let mut print = simulate::simulate_live(paths, config, progress, cancel, show).map_err(|e| e.to_string())?;
     let [cx, cy, _] = paths.model_bounds.center();
     print.rotate_z([cx, cy], rotation_deg.to_radians());
     Ok(print)
@@ -141,9 +153,77 @@ impl Target<'_> {
     }
 }
 
+/// A print on the screen while it is simulated. Finished groups of layers keep their trees, so showing it again costs
+/// little more than the layers that are new.
+pub struct Growing<'a> {
+    device: &'a wgpu::Device,
+    /// The scene without the print.
+    empty: Scene,
+    /// Turns the print about this point, by radians.
+    turn: ([f32; 2], f32),
+    layers: Vec<Vec<Bead>>,
+    groups: Vec<Group>,
+    /// Groups that got beads since they were built.
+    changed: Vec<bool>,
+    last: Instant,
+    cost: Duration,
+}
+
+impl<'a> Growing<'a> {
+    /// The shortest time between two pictures.
+    const PAUSE: Duration = Duration::from_millis(100);
+
+    pub fn new(device: &'a wgpu::Device, empty: Scene, paths: &Toolpaths, rotation_deg: f32) -> Self {
+        let [cx, cy, _] = paths.model_bounds.center();
+        let layers = paths.layers.len();
+        let groups = layers.div_ceil(BuildOptions::default().group_layers.max(1) as usize);
+        Growing {
+            device,
+            empty,
+            turn: ([cx, cy], rotation_deg.to_radians()),
+            layers: vec![Vec::new(); layers],
+            groups: vec![Group::default(); groups],
+            changed: vec![false; groups],
+            last: Instant::now(),
+            cost: Duration::ZERO,
+        }
+    }
+
+    /// Takes the beads in, and gives a new picture if it is time for one: at most a quarter of the time goes into them.
+    pub fn add(&mut self, laying: &Laying) -> Option<Scene> {
+        let opts = BuildOptions::default();
+        let step = opts.group_layers.max(1) as usize;
+        let own = laying.layer / step;
+        if laying.complete {
+            self.layers[laying.layer].extend_from_slice(laying.beads);
+        }
+        self.changed[own] = true;
+        if self.last.elapsed() < Self::PAUSE.max(3 * self.cost) {
+            return None;
+        }
+        let start = Instant::now();
+        for g in (0..self.groups.len()).filter(|g| std::mem::take(&mut self.changed[*g])).collect::<Vec<_>>() {
+            let end = ((g + 1) * step).min(self.layers.len());
+            let mut beads = self.layers[g * step..end].concat();
+            if g == own && !laying.complete {
+                beads.extend_from_slice(laying.beads);
+                self.changed[g] = true; // these come again
+            }
+            let mut print = BeadPrint { beads, ..Default::default() };
+            print.rotate_z(self.turn.0, self.turn.1);
+            self.groups[g] = beads::build_group(&print.beads, &opts);
+        }
+        let scene = self.empty.with_other_beads(self.device, &beads::assemble(&self.groups));
+        self.last = Instant::now();
+        self.cost = start.elapsed();
+        scene
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use layerlens_gcode::HeaderFilaments;
 
     fn file(name: &str, text: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("layerlens-sim-{}-{name}.json", std::process::id()));
@@ -199,5 +279,44 @@ mod tests {
             assert_eq!(Sim::from_app_file(path.clone()).is_on(), on);
         }
         let _ = std::fs::remove_dir_all(path.parent().expect("folder"));
+    }
+
+    /// A print grows in pictures: every new one has more plastic, and the last layers are on top.
+    #[test]
+    fn the_print_grows_on_the_screen() {
+        let Ok((device, queue)) = layerlens_render::headless_device() else { return };
+        let mut g = String::from("; nozzle_diameter = 0.4\nG90\nM83\n");
+        for l in 1..=60 {
+            let z = l as f32 * 0.2;
+            g += &format!(";LAYER_CHANGE\n;Z:{z:.1}\n;HEIGHT:0.2\n;TYPE:Outer wall\n;WIDTH:0.45\nG1 Z{z:.1} F3000\n");
+            g += "G1 X10 Y10 F6000\nG1 X30 Y10 E0.7 F3000\nG1 X30 Y30 E0.7\nG1 X10 Y30 E0.7\nG1 X10 Y10 E0.7\n";
+        }
+        let (cancel, opts) = (Cancel::new(), layerlens_gcode::Options { motion_log: true, ..Default::default() });
+        let paths = layerlens_gcode::read_bytes(g.as_bytes(), &opts, &(), &cancel).expect("parses");
+        let budget = layerlens_render::budget(&device);
+        let volume = layerlens_voxel::build_with(&paths, layerlens_voxel::Resolution::Draft, &budget, &Default::default(), &(), &cancel);
+        let volume = Arc::new(volume.expect("voxels"));
+        let filaments = paths.header_filaments(&layerlens_optics::Library::builtin());
+        let target = Target { device: &device, queue: &queue, filaments: &filaments, setting: Setting::studio() };
+        let empty = target.scene(volume, Some(&BeadPrint::default()), &cancel).expect("a scene");
+        let mut dark = Vec::new();
+        let still = |scene: &Scene| {
+            let opts = layerlens_render::Still { samples: 8, denoise: false, adaptive: false };
+            let camera = layerlens_render::Camera::hero(scene);
+            layerlens_render::still(&device, &queue, scene, &camera, &Default::default(), [96, 96], opts).expect("a picture")
+        };
+        let plate = still(&empty);
+        let mut grows = Growing::new(&device, empty, &paths, 30.0);
+        print_live(&paths, &SimConfig::default(), 30.0, &(), &cancel, &mut |laying| {
+            grows.last = Instant::now() - Duration::from_secs(9); // time for a picture
+            if let Some(scene) = grows.add(&laying)
+                && laying.layer % 20 == 19
+            {
+                let now = still(&scene);
+                dark.push(now.pixels.iter().zip(&plate.pixels).filter(|(a, b)| a != b).count());
+            }
+        })
+        .expect("simulates");
+        assert!(dark.len() == 3 && dark[0] > 50 && dark.windows(2).all(|w| w[1] > w[0]), "{dark:?}");
     }
 }

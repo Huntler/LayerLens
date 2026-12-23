@@ -13,7 +13,8 @@ use layerlens_gcode::{self as gcode, HeaderFilaments};
 use layerlens_gcode::{Feature, Toolpaths};
 use layerlens_optics::{self as optics, Filament, Library, Surface};
 use layerlens_render::{self as render, Camera, Catalog, ColorBy, Light, Looks, Scene, Setting, SettingDef, View};
-use layerlens_simulate::config::SimConfig;
+use layerlens_simulate::Laying;
+use layerlens_simulate::config::{Method, SimConfig};
 use layerlens_voxel::{self as voxel, Resolution, Volume};
 
 use crate::calibrate::{self, Wizard};
@@ -103,6 +104,8 @@ pub struct App {
     pub doc: Option<Doc>,
     load: Option<Job<Loaded>>,
     rebuild: Option<Job<Rebuilt>>,
+    /// The latest picture of the print that `rebuild` simulates.
+    growing: Arc<std::sync::Mutex<Option<Scene>>>,
     export: Option<Job<PathBuf>>,
     status: (StatusKind, String, String),
     pub camera: Camera,
@@ -265,6 +268,7 @@ impl App {
             doc: None,
             load: None,
             rebuild: None,
+            growing: Arc::default(),
             export: None,
             status: (StatusKind::Ready, "READY".into(), String::new()),
             camera: Camera::default(),
@@ -367,7 +371,13 @@ impl App {
             let bopts = voxel::BuildOptions { core_depth_mm: 3.0 * max_td, ..Default::default() };
             let volume = voxel::build_with(&paths, res, &render::budget(&device), &bopts, progress, cancel).map_err(|e| e.to_string())?;
             let volume = Arc::new(volume);
-            let print = sim.as_ref().map(|c| sim::print(&base_paths, c, rotation_z, progress, cancel)).transpose()?;
+            // The slow method shows the print while it grows: open with an empty plate, `finish_load` starts it.
+            let grows = sim.as_ref().is_some_and(|c| c.method == Method::Process);
+            let sim = if grows { None } else { sim };
+            let print = match &sim {
+                Some(c) => Some(sim::print(&base_paths, c, rotation_z, progress, cancel)?),
+                None => grows.then(Default::default),
+            };
             progress.report("UPLOADING", 0.0);
             let target = sim::Target { device: &device, queue: &queue, filaments: &filaments, setting: setting.clone() };
             let scene = target.scene(volume.clone(), print.as_ref(), cancel)?;
@@ -401,6 +411,7 @@ impl App {
     }
 
     fn finish_load(&mut self, l: Loaded) {
+        self.stop_rebuild(); // it belongs to the print before
         let mut view = View::default();
         view.set_hidden(Feature::WipeTower, true);
         view.set_hidden(Feature::SkirtBrim, true);
@@ -553,12 +564,18 @@ impl App {
         self.set_model_rotation(self.rotation_z + delta_deg);
     }
 
-    /// Builds the shown print again with the current resolution, rotation and simulation.
-    fn rebuild_volume(&mut self) {
-        let Some(doc) = &self.doc else { return };
-        if let Some(j) = &self.rebuild {
+    /// Stops the running rebuild, and what it still shows goes nowhere.
+    fn stop_rebuild(&mut self) {
+        if let Some(j) = self.rebuild.take() {
             j.cancel.cancel();
         }
+        self.growing = Arc::default();
+    }
+
+    /// Builds the shown print again with the current resolution, rotation and simulation.
+    fn rebuild_volume(&mut self) {
+        self.stop_rebuild();
+        let Some(doc) = &self.doc else { return };
         let device = self.rs.device.clone();
         let queue = self.rs.queue.clone();
         let base_paths = doc.base_paths.clone();
@@ -568,24 +585,42 @@ impl App {
         let setting = self.setting.clone();
         let view = self.view;
         let sim = self.sim.active();
+        let (growing, repaint, live) = (self.growing.clone(), self.repaint.clone(), !self.headless);
         // A changed simulation alone leaves the volume as it is.
         let same = doc.rotation_z == rotation_z && doc.volume.resolution == res;
         let kept = same.then(|| (doc.paths.clone(), doc.volume.clone()));
         let label = if same { "SIMULATING" } else { "VOXELISING" };
         let work = move |progress: &dyn gcode::Progress, cancel: &gcode::Cancel| {
-            let print = sim.map(|c| sim::print(&base_paths, &c, rotation_z, progress, cancel)).transpose()?;
             let (paths, v) = match kept {
                 Some(kept) => kept,
                 None => {
-                    let paths = if rotation_z == 0.0 { base_paths } else { Arc::new(base_paths.rotated_z(rotation_z.to_radians())) };
+                    let paths = if rotation_z == 0.0 { base_paths.clone() } else { Arc::new(base_paths.rotated_z(rotation_z.to_radians())) };
                     let max_td = filaments.iter().map(|f| f.td_mm).fold(0.5f32, f32::max);
                     let bopts = voxel::BuildOptions { core_depth_mm: 3.0 * max_td, ..Default::default() };
                     let v = voxel::build_with(&paths, res, &render::budget(&device), &bopts, progress, cancel).map_err(|e| e.to_string())?;
                     (paths, Arc::new(v))
                 }
             };
-            let target = sim::Target { device: &device, queue: &queue, filaments: &filaments, setting };
-            let scene = target.scene(v.clone(), print.as_ref(), cancel)?;
+            let target = || sim::Target { device: &device, queue: &queue, filaments: &filaments, setting: setting.clone() };
+            let print = match &sim {
+                Some(c) if live && c.method == Method::Process => {
+                    let empty = target().scene(v.clone(), Some(&Default::default()), cancel)?;
+                    empty.set_view(view);
+                    let mut grows = sim::Growing::new(&device, empty, &base_paths, rotation_z);
+                    let mut show = |laying: Laying| {
+                        if let Some(scene) = grows.add(&laying) {
+                            if let Ok(mut slot) = growing.lock() {
+                                *slot = Some(scene);
+                            }
+                            repaint();
+                        }
+                    };
+                    Some(sim::print_live(&base_paths, c, rotation_z, progress, cancel, &mut show)?)
+                }
+                Some(c) => Some(sim::print(&base_paths, c, rotation_z, progress, cancel)?),
+                None => None,
+            };
+            let scene = target().scene(v.clone(), print.as_ref(), cancel)?;
             scene.set_view(view);
             Ok((paths, rotation_z, v, scene))
         };
@@ -598,6 +633,19 @@ impl App {
         }
     }
 
+    /// Shows the latest picture of the print that is being simulated, with what was changed since its start.
+    fn show_growing(&mut self) {
+        let Some(scene) = self.growing.lock().ok().and_then(|mut s| s.take()) else { return };
+        if let Some(doc) = &mut self.doc {
+            scene.set_filaments(&self.rs.queue, &self.filaments);
+            scene.set_view(self.view);
+            if scene.setting() != self.setting {
+                scene.set_setting(&self.rs.device, &self.rs.queue, self.setting.clone());
+            }
+            doc.scene = scene;
+        }
+    }
+
     fn poll_jobs(&mut self) {
         if let Some(r) = self.load.as_ref().and_then(|j| j.take()) {
             self.load = None;
@@ -607,6 +655,7 @@ impl App {
                 Err(e) => self.error("ERROR", format!("Couldn't open the file: {e}.")),
             }
         }
+        self.show_growing();
         if let Some(r) = self.rebuild.as_ref().and_then(|j| j.take()) {
             self.rebuild = None;
             match r {

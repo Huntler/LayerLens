@@ -42,6 +42,10 @@ The SIMULATION page (window header) holds the settings of the print simulation. 
 given with `--sim`, or to `simulation.json` in the config folder, and the print follows when a slider is released. The
 file also remembers whether the simulation is on.
 
+METHOD chooses how it works. PROCESS, the default, follows the printer move by move: nozzle pressure, the room each line
+finds, heat, and what sagged before. The print grows in the view while it is simulated, which takes from a second to
+half a minute. FAST adds the effects to the finished print and is done in a second or two.
+
 The FILAMENTS page (window header) holds the filament library. NEW and DELETE edit it, and ⌘/Ctrl- or Shift-click
 chooses several filaments to EXPORT to a TOML file; IMPORT reads such files back, several at once, and asks about the
 filaments already in the library under the same name but with other values. Nothing reaches the disk until SAVE LIBRARY.

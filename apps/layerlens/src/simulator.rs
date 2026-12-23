@@ -1,7 +1,7 @@
 //! The SIMULATION page: the left panel with every setting of the simulation config.
 
 use egui::{Align2, Pos2, Rect, Response, Sense, Ui, Vec2};
-use layerlens_simulate::config::{Kinematics, ShaperType, SimConfig};
+use layerlens_simulate::config::{Kinematics, Method, ShaperType, SimConfig};
 use layerlens_simulate::params::Parameter;
 
 use crate::sim::Sim;
@@ -14,6 +14,7 @@ type Row = (&'static str, &'static str);
 
 /// The settings by what they change.
 const GROUPS: &[(&str, &[Row])] = &[
+    ("METHOD", &[("method", "Move by move, or quick")]),
     (
         "EFFECTS",
         &[
@@ -247,6 +248,13 @@ fn choice(ui: &mut Ui, path: &str, note: &str, config: &mut SimConfig) -> bool {
     let Some(c) = SimConfig::choices().iter().find(|c| c.path == path) else { return false };
     heading(ui, c.label, note, c.help, 0.0);
     let changed = match path {
+        "method" => {
+            let all = [Method::Process, Method::Fast];
+            let clicked = theme::cells(ui, &["PROCESS", "FAST"], all.iter().position(|m| *m == config.method), true).map(|i| all[i]);
+            let changed = clicked.is_some_and(|m| m != config.method);
+            config.method = clicked.unwrap_or(config.method);
+            changed
+        }
         "printer.input_shaper.type" => {
             let kinds = [ShaperType::None, ShaperType::Zv, ShaperType::Mzv];
             let kind = &mut config.printer.input_shaper.kind;
@@ -324,7 +332,7 @@ mod tests {
         let (mut sim, mut edit, mut calibrating) = (Sim::default(), None, false);
         let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         // Finds the first slider (ghosting) by dragging further and further down.
-        for y in (60..200).step_by(6) {
+        for y in (60..320).step_by(6) {
             let (a, b) = (Pos2::new(60.0, y as f32), Pos2::new(250.0, y as f32));
             frame(&ctx, &mut sim, &mut edit, &mut calibrating, vec![egui::Event::PointerMoved(a)]);
             frame(&ctx, &mut sim, &mut edit, &mut calibrating, vec![button(a, true)]);
