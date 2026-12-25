@@ -29,7 +29,7 @@ layerlens looks [--json] [--looks DIR]     list post-processing looks (validates
 layerlens info <file> [--json]       layers, tools, colours, features, bounds, memory estimate
 layerlens inspect <file> [--plate N | --assembly] [--sim CONFIG.json] [--no-sim] [--json]
     flaws of the simulated print, and with --assembly how its parts fit; --no-sim checks the fit as planned
-layerlens optimize <project.3mf> --out better.gcode.3mf [--plate N] [--smooth PERCENT] [--strength PERCENT] [--time PERCENT]
+layerlens optimize <project.3mf> --out better.gcode.3mf [--plate N] [--smooth PERCENT] [--strength PERCENT] [--time PERCENT] [--support PERCENT]
     [--settings outer_wall_speed,seam_position,...] [--tries N] [--seeds N] [--sim CONFIG.json]
     find slicer settings that print a plate better (needs Bambu Studio, which slices every version)
 layerlens screenshot [file] --out ui.png [--size WxH] [--page view|filaments|camera|simulation|calibrate|inspect|optimize] [--item N] [--step N] [--advanced] [--scale S] [--saving]
@@ -690,7 +690,12 @@ pub fn optimize(a: &[String]) -> i32 {
     job.plate = number("--plate").map_or(job.plate, |v| v as u32);
     job.tries = number("--tries").map_or(job.tries, |v| v as u32);
     job.seeds = number("--seeds").map_or(job.seeds, |v| v as u32);
-    let goals = [("--smooth", &mut job.goals.smooth), ("--strength", &mut job.goals.strength), ("--time", &mut job.goals.time)];
+    let goals = [
+        ("--smooth", &mut job.goals.smooth),
+        ("--strength", &mut job.goals.strength),
+        ("--time", &mut job.goals.time),
+        ("--support", &mut job.goals.support),
+    ];
     for (flag, goal) in goals {
         *goal = number(flag).map_or(*goal, |v| v / 100.0);
     }

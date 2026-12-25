@@ -67,9 +67,13 @@ was followed more coarsely than usual.
 
 The OPTIMIZE page (window header) looks for the slicer settings that print a part best. It needs **Bambu Studio** on the computer
 (Flatpak, Snap, AppImage or installed) and says so if it is missing, and a project that still holds the models. Choose what
-matters (smooth walls, strength, print time), which settings may change, and how many versions to try. Each version is sliced again,
+matters (smooth walls, strength, print time, little support), which settings may change, and how many versions to try. Each version is sliced again,
 simulated and inspected; a Bayesian search picks the next one. At the end the page shows the settings, the flaws and the print time before and
 after, and saves the best version as a new `.gcode.3mf`. Your file and your open Bambu Studio are left alone.
+
+It can also switch supports on or off, choose trees or straight ones and tune them. Painted supports stand only below the faces where a
+simulation without supports shows that the print fails; faces you painted yourself stay as they are. If nothing fails, it leaves
+supports off.
 
 The FILAMENTS page (window header) holds the filament library. NEW and DELETE edit it, and ⌘/Ctrl- or Shift-click
 chooses several filaments to EXPORT to a TOML file; IMPORT reads such files back, several at once, and asks about the

@@ -22,6 +22,8 @@ pub struct Live {
     /// Only the lowest layers of so many are simulated.
     cut: Option<(usize, usize)>,
     checking: bool,
+    /// It looks where the print fails without supports.
+    scouting: bool,
 }
 
 impl Live {
@@ -29,7 +31,11 @@ impl Live {
         match event {
             Event::Settings(s) => self.settings = s.to_vec(),
             Event::Cut(layers, of) => self.cut = Some((*layers, *of)),
-            Event::Tried(t) => self.trials.push((*t).clone()),
+            Event::Scouting => self.scouting = true,
+            Event::Tried(t) => {
+                self.trials.push((*t).clone());
+                self.scouting = false;
+            }
             Event::Checking => self.checking = true,
             Event::Trying(..) => {}
         }
@@ -259,24 +265,9 @@ fn source(ui: &mut Ui, state: &mut State, open: &Source) -> Option<Action> {
     choose.on_hover_text("A .3mf saved by Bambu Studio, sliced or not").clicked().then_some(Action::Choose)
 }
 
-/// What matters, what may change, and how long to look.
-fn choices(ui: &mut Ui, state: &mut State) {
-    ui.add_space(8.0);
-    theme::hud(ui, "WHAT MATTERS", tok::ACCENT_INK);
-    let usual = Goals::default();
-    let goals = [
-        ("SMOOTH WALLS", &mut state.goals.smooth, usual.smooth, "Walls without lumps, ripples and steps"),
-        ("STRENGTH", &mut state.goals.strength, usual.strength, "Layers that weld well to each other"),
-        ("SHORT PRINT", &mut state.goals.time, usual.time, "Print time as the slicer says"),
-    ];
-    for (label, value, usual, help) in goals {
-        theme::param_row(ui, label, &format!("{:.0} %", *value * 100.0), *value != usual);
-        theme::slider(ui, label, value, 0.0..=1.0, usual, 0.05).on_hover_text(help);
-    }
-    text(ui, "Fallen plastic, strings and other flaws always count.", tok::FAINT);
-    ui.add_space(8.0);
-    theme::hud(ui, "WHAT MAY CHANGE", tok::ACCENT_INK);
-    for s in &SETTINGS {
+/// Switches for the settings of the supports, or for all others.
+fn may_change(ui: &mut Ui, state: &mut State, of_supports: bool) {
+    for s in SETTINGS.iter().filter(|s| s.of_supports() == of_supports) {
         let mut on = state.keys.contains(s.key);
         if theme::toggle(ui, &s.label.to_uppercase(), &mut on).changed() {
             if on {
@@ -286,6 +277,31 @@ fn choices(ui: &mut Ui, state: &mut State) {
             };
         }
     }
+}
+
+/// What matters, what may change, and how long to look.
+fn choices(ui: &mut Ui, state: &mut State) {
+    ui.add_space(8.0);
+    theme::hud(ui, "WHAT MATTERS", tok::ACCENT_INK);
+    let usual = Goals::default();
+    let goals = [
+        ("SMOOTH WALLS", &mut state.goals.smooth, usual.smooth, "Walls without lumps, ripples and steps"),
+        ("STRENGTH", &mut state.goals.strength, usual.strength, "Layers that weld well to each other"),
+        ("SHORT PRINT", &mut state.goals.time, usual.time, "Print time as the slicer says"),
+        ("LITTLE SUPPORT", &mut state.goals.support, usual.support, "Little support material to print and to take off"),
+    ];
+    for (label, value, usual, help) in goals {
+        theme::param_row(ui, label, &format!("{:.0} %", *value * 100.0), *value != usual);
+        theme::slider(ui, label, value, 0.0..=1.0, usual, 0.05).on_hover_text(help);
+    }
+    text(ui, "Fallen plastic, strings and other flaws always count.", tok::FAINT);
+    ui.add_space(8.0);
+    theme::hud(ui, "WHAT MAY CHANGE", tok::ACCENT_INK);
+    may_change(ui, state, false);
+    ui.add_space(8.0);
+    theme::hud(ui, "SUPPORTS MAY CHANGE", tok::ACCENT_INK);
+    may_change(ui, state, true);
+    text(ui, "Painted supports stand only where the simulation says the print fails. Faces you painted stay as they are.", tok::FAINT);
     ui.add_space(8.0);
     theme::hud(ui, "HOW LONG TO LOOK", tok::ACCENT_INK);
     let usual = optimize::Job::default();
@@ -353,6 +369,7 @@ fn headline(state: &State, live: &Live) -> String {
         Some(f) if f.changes.is_empty() => "Your settings are already the best".into(),
         Some(f) => format!("Better with {} change{}", f.changes.len(), if f.changes.len() == 1 { "" } else { "s" }),
         None if live.checking => "Checking the best on the whole print".into(),
+        None if live.scouting => "Looking where it fails without supports".into(),
         None => format!("Trying version {}", live.trials.len() + 1),
     }
 }
@@ -448,13 +465,14 @@ fn chart(ui: &Ui, rect: Rect, live: &Live) {
 }
 
 /// The measures as text, each with its number; less is better but for the last one.
-fn rows(m: &Measures) -> [(&'static str, String, f32); 6] {
+fn rows(m: &Measures) -> [(&'static str, String, f32); 7] {
     let minutes = (m.time_s / 60.0).round() as u32;
     [
         ("SEVERE FLAWS", format!("{:.1}", m.flaws[0]), m.flaws[0]),
         ("MODERATE FLAWS", format!("{:.1}", m.flaws[1]), m.flaws[1]),
         ("MINOR FLAWS", format!("{:.1}", m.flaws[2]), m.flaws[2]),
         ("WALLS UNEVEN BY", format!("{:.0} µm", m.uneven * 1000.0), m.uneven),
+        ("SUPPORT MATERIAL", if m.support > 0.0 { format!("{:.1} %", m.support * 100.0) } else { "none".into() }, m.support),
         ("PRINT TIME", if minutes < 60 { format!("{minutes} min") } else { format!("{} h {:02} min", minutes / 60, minutes % 60) }, m.time_s),
         ("LAYERS WELDED TO", format!("{:.0} %", m.strength * 100.0), m.strength),
     ]
@@ -507,7 +525,7 @@ pub mod tests {
     pub fn example() -> (Live, Found) {
         let settings: Vec<(Setting, f64)> =
             [("outer_wall_speed", 200.0), ("seam_position", 0.0)].map(|(k, v)| (*Setting::find(k).expect("known"), v)).to_vec();
-        let measures = |uneven: f32, time_s: f32| Measures { uneven, strength: 0.8, flaws: [0.0, 1.0, 12.0], time_s };
+        let measures = |uneven: f32, time_s: f32| Measures { uneven, strength: 0.8, flaws: [0.0, 1.0, 12.0], time_s, support: 0.0 };
         let costs = [0.0, 0.3, -0.1, 2.0, -0.35, -0.2, -0.45, -0.44];
         let trial = |(i, cost): (usize, &f64)| Trial {
             values: vec![200.0 - 20.0 * i as f64, (i % 3) as f64],
@@ -515,7 +533,7 @@ pub mod tests {
             cost: *cost,
         };
         let trials: Vec<Trial> = costs.iter().enumerate().map(trial).collect();
-        let live = Live { settings: settings.clone(), trials: trials.clone(), cut: Some((60, 200)), checking: true };
+        let live = Live { settings: settings.clone(), trials: trials.clone(), cut: Some((60, 200)), checking: true, scouting: false };
         let changes = live.changes(&trials[6]);
         let found = Found { settings, changes, before: measures(0.02, 3000.0), after: measures(0.008, 3600.0), file: Vec::new(), trials };
         (live, found)
@@ -532,6 +550,13 @@ pub mod tests {
     fn a_result_is_told_in_plain_words() {
         let (live, found) = example();
         assert_eq!(live.best().map(|t| t.cost), Some(-0.45));
+        let propped = Measures { support: 0.123, ..found.after };
+        assert!(rows(&propped)[4].1 == "12.3 %" && rows(&found.after)[4].1 == "none");
+        let mut looks = Live::default();
+        looks.hear(&Event::Scouting);
+        assert_eq!(headline(&State::default(), &looks), "Looking where it fails without supports");
+        looks.hear(&Event::Tried(&found.trials[0]));
+        assert_eq!(headline(&State::default(), &looks), "Trying version 2");
         let text = report(&found);
         assert!(
             text.contains("20 µm -> 8 µm") && text.contains("50 min -> 1 h 00 min") && text.contains("Outer wall speed: 200 mm/s -> 80 mm/s"),
