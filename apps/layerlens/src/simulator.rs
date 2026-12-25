@@ -26,6 +26,9 @@ const GROUPS: &[(&str, &[Row])] = &[
             ("effects.sagging", "Droop on overhangs"),
             ("effects.collapse", "Unheld plastic droops or falls"),
             ("effects.stringing", "Threads left across travels"),
+            ("effects.curling", "Steep edges that bend up"),
+            ("effects.soft_walls", "Lumps on thin, warm walls"),
+            ("effects.wall_pull", "Bands where holes begin"),
             ("effects.warping", "Corners curling off the bed"),
             ("effects.gloss", "Slow and hot turns shiny"),
             ("seed", "Changes the random details"),
@@ -42,6 +45,9 @@ const GROUPS: &[(&str, &[Row])] = &[
             ("printer.y.damping", "Higher stops ripples sooner"),
             ("printer.acceleration", ""),
             ("printer.corner_velocity", "Speed in corners"),
+            ("printer.backlash_mm", "Play when an axis turns"),
+            ("printer.guide_friction_n", "Friction of the guides"),
+            ("printer.head_mass_g", "Weight of the print head"),
             ("printer.kinematics", "How the toolhead moves"),
             ("printer.bed_mass_g", "Heavy prints slow light beds"),
         ],
@@ -50,9 +56,33 @@ const GROUPS: &[(&str, &[Row])] = &[
         "EXTRUSION",
         &[
             ("printer.pressure_advance_error_s", "Thin starts, thick corners"),
+            ("printer.advance_curve", "Empty: as the printer"),
             ("printer.feeder_eccentricity", "Wobble of the drive gear"),
             ("printer.feeder_circumference_mm", "Spacing of flow ripples"),
             ("printer.filament_drift", "Uneven filament thickness"),
+            ("printer.gear_ripple", "Fine pattern on walls"),
+            ("printer.filament_wetness", "Bubbles and more strings"),
+            ("printer.bowden_mm", "Tube before the nozzle"),
+        ],
+    ),
+    (
+        "WALLS",
+        &[
+            ("walls.softness", "0: stiff as if cold"),
+            ("walls.nozzle_push_n_mm", "More: lumps grow sooner"),
+            ("walls.tears_at", "Low: small lumps, high: large"),
+            ("walls.end_bulge", "Plastic past the line's end"),
+            ("walls.melt_shrink", "Volume lost while setting"),
+            ("walls.pull_share", "Rest lowers the top"),
+        ],
+    ),
+    (
+        "AIR",
+        &[
+            ("air.part_fan_m_s", "Cools what hangs free"),
+            ("air.side_fan_m_s", "If the print uses it"),
+            ("air.chamber_fan_m_s", "Stirs the air"),
+            ("air.link_mm", "Small: finer but slower"),
         ],
     ),
     (
@@ -61,6 +91,8 @@ const GROUPS: &[(&str, &[Row])] = &[
             ("printer.z_wobble_mm", "Banding on tall walls"),
             ("printer.z_pitch_mm", "Height per screw turn"),
             ("printer.z_repeatability_mm", "Layer height error"),
+            ("printer.bed_unevenness_mm", "First layer thick or thin"),
+            ("printer.first_layer_offset_mm", "Minus: squeezed onto the bed"),
         ],
     ),
     (
@@ -69,6 +101,7 @@ const GROUPS: &[(&str, &[Row])] = &[
             ("printer.nozzle_c", "Empty: as the file"),
             ("printer.ambient_c", ""),
             ("printer.chamber_c", "Empty: file, else room"),
+            ("walls.heat_cell_mm", "Small: finer but slower"),
             ("printer.bed_adhesion", "Grip of the first layer"),
         ],
     ),
@@ -228,6 +261,7 @@ fn unset(config: &mut SimConfig, path: &str) {
     match path {
         "printer.chamber_c" => config.printer.chamber_c = None,
         "printer.nozzle_c" => config.printer.nozzle_c = None,
+        "printer.advance_curve" => config.printer.advance_curve = None,
         "printer.acceleration" => config.printer.acceleration = None,
         "printer.corner_velocity" => config.printer.corner_velocity = None,
         _ => {}

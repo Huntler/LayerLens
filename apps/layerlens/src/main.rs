@@ -3,6 +3,7 @@
 
 mod app;
 mod assembly;
+mod bambu;
 mod calibrate;
 mod camera;
 mod cli;
@@ -11,6 +12,7 @@ mod inspect;
 mod jobs;
 mod lens;
 mod load;
+mod optimize;
 mod scenes;
 mod screenshot;
 mod sim;
@@ -27,6 +29,7 @@ fn main() {
         Some("render") => cli::render(&args[1..]),
         Some("info") => cli::info(&args[1..]),
         Some("inspect") => cli::inspect(&args[1..]),
+        Some("optimize") => cli::optimize(&args[1..]),
         Some("scenes") => cli::scenes(&args[1..]),
         Some("looks") => cli::looks(&args[1..]),
         Some("screenshot") => cli::screenshot(&args[1..]),

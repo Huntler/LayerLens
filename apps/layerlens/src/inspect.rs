@@ -11,9 +11,57 @@ use layerlens_render::{Camera, CameraFrame, ColorBy, View};
 
 use crate::theme::{self, Type, m, tok};
 
+/// How coarsely a large print was simulated: the size of its cells, mm, where the simulation made them larger.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Coarse {
+    /// The cells the heat was followed in, mm.
+    pub heat: Option<f32>,
+    /// The cells the stress (warping, layer splitting) was solved in, mm.
+    pub stress: Option<f32>,
+}
+
+impl Coarse {
+    /// From the notes of a print; a print that was not simulated has none.
+    pub fn of(print: &BeadPrint) -> Coarse {
+        let cell = |kind: beads::NoteKind| print.notes.iter().find(|n| n.kind == kind).map(|n| n.value);
+        Coarse { heat: cell(beads::NoteKind::CoarseHeat), stress: cell(beads::NoteKind::CoarseStress) }
+    }
+
+    /// Several prints together: per field the larger of the cells.
+    pub fn and(self, other: Coarse) -> Coarse {
+        let most = |a: Option<f32>, b: Option<f32>| match (a, b) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, None) => a,
+            (None, b) => b,
+        };
+        Coarse { heat: most(self.heat, other.heat), stress: most(self.stress, other.stress) }
+    }
+
+    /// A short sentence for users; `None` when the print was followed finely enough.
+    pub fn text(&self) -> Option<String> {
+        let mm = |v: f32| format!("{v:.1} mm");
+        let followed = match (self.heat, self.stress) {
+            (Some(h), Some(s)) => format!("heat was followed in cells of {} and stress in cells of {}", mm(h), mm(s)),
+            (Some(h), None) => format!("heat was followed in cells of {}", mm(h)),
+            (None, Some(s)) => format!("stress was followed in cells of {}", mm(s)),
+            (None, None) => return None,
+        };
+        let last = if self.heat.is_some() && self.stress.is_some() {
+            "Small details of both are less certain."
+        } else {
+            "Its small details are less certain."
+        };
+        Some(format!("This print is large: {followed}. {last}"))
+    }
+}
+
 /// What was found, and the plastic it was found in.
 pub struct Inspection {
     pub report: Report,
+    /// How coarsely a large print was simulated.
+    pub coarse: Coarse,
+    /// How firmly supports hold on to the part, as a share of solid plastic; `None` without supports or a simulation.
+    pub support: Option<f32>,
     /// The printed parts; a plate is one.
     pub prints: Vec<Part>,
     /// Their planned lines and the top and height of every layer.
@@ -37,7 +85,9 @@ pub fn look_over(print: &mut BeadPrint, plan: &BeadPrint, progress: &dyn Progres
     }
     report.sort();
     progress.report("INSPECTING", 1.0);
-    Ok(Inspection { report, prints: vec![part], plans: vec![(Arc::new(plan), print.layers.clone())], names: Vec::new() })
+    let coarse = Coarse::of(print);
+    let support = print.notes.iter().find(|n| n.kind == beads::NoteKind::Support).map(|n| n.value);
+    Ok(Inspection { report, coarse, support, prints: vec![part], plans: vec![(Arc::new(plan), print.layers.clone())], names: Vec::new() })
 }
 
 impl Inspection {
@@ -323,6 +373,12 @@ fn summary(ui: &mut Ui, state: &mut State, found: &Inspection, status: &Status) 
     if !report.joints.is_empty() {
         let bad = report.joints.iter().filter(|j| j.verdict(&state.tolerances).severity().is_some_and(|s| s > Severity::Minor)).count();
         theme::readout(ui, "JOINTS TO CHECK", &format!("{bad} OF {}", report.joints.len()), if bad > 0 { tok::WARN } else { tok::GOOD });
+    }
+    if let Some(holds) = found.support {
+        theme::readout(ui, "SUPPORTS HOLD BY", &format!("{:.0} % OF SOLID", holds * 100.0), tok::MUTED);
+    }
+    if let Some(large) = found.coarse.text() {
+        text(ui, &large, tok::MUTED);
     }
     ui.add_space(2.0);
     theme::toggle(ui, "COLOUR THE FLAWS", &mut state.marks).on_hover_text("The print in grey, its flaws in yellow, orange and red");
@@ -711,6 +767,45 @@ mod tests {
         // A list that changed under the selection shows the whole print.
         state.select(Some(Item::Finding(9)), &report, &mut camera);
         assert!(state.selected.is_none() && state.view(View::default(), &report).frame.is_none());
+    }
+
+    fn note(kind: beads::NoteKind, value: f32) -> beads::Note {
+        beads::Note { kind, value, at: [0.0; 3], layers: [0, 0] }
+    }
+
+    #[test]
+    fn a_coarse_print_says_so() {
+        assert_eq!(Coarse::of(&BeadPrint::default()), Coarse::default(), "a print that was not simulated has no notes");
+        assert_eq!(Coarse::default().text(), None);
+        let heat_notes = BeadPrint { notes: vec![note(beads::NoteKind::Crack, 0.3), note(beads::NoteKind::CoarseHeat, 0.9)], ..Default::default() };
+        let both_notes =
+            BeadPrint { notes: vec![note(beads::NoteKind::CoarseHeat, 0.9), note(beads::NoteKind::CoarseStress, 2.6)], ..Default::default() };
+        assert_eq!(Coarse::of(&heat_notes), Coarse { heat: Some(0.9), stress: None }, "a note that is no coarse one is left out");
+        assert_eq!(Coarse::of(&both_notes), Coarse { heat: Some(0.9), stress: Some(2.6) });
+
+        let heat_only = Coarse { heat: Some(0.9), stress: None };
+        let stress_only = Coarse { heat: None, stress: Some(2.6) };
+        assert_eq!(heat_only.and(stress_only), Coarse { heat: Some(0.9), stress: Some(2.6) });
+        assert_eq!(stress_only.and(heat_only), Coarse { heat: Some(0.9), stress: Some(2.6) }, "either way round");
+        assert_eq!(
+            Coarse { heat: Some(0.4), stress: Some(1.0) }.and(Coarse { heat: Some(0.9), stress: Some(2.6) }),
+            Coarse { heat: Some(0.9), stress: Some(2.6) },
+            "the larger cell wins"
+        );
+        assert_eq!(Coarse::default().and(Coarse { heat: Some(1.2), stress: None }), Coarse { heat: Some(1.2), stress: None });
+
+        assert_eq!(
+            Coarse { heat: Some(0.9), stress: Some(2.6) }.text().as_deref(),
+            Some("This print is large: heat was followed in cells of 0.9 mm and stress in cells of 2.6 mm. Small details of both are less certain.")
+        );
+        assert_eq!(
+            heat_only.text().as_deref(),
+            Some("This print is large: heat was followed in cells of 0.9 mm. Its small details are less certain.")
+        );
+        assert_eq!(
+            stress_only.text().as_deref(),
+            Some("This print is large: stress was followed in cells of 2.6 mm. Its small details are less certain.")
+        );
     }
 
     #[test]

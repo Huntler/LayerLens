@@ -1887,6 +1887,7 @@ dependencies = [
  "layerlens-gcode",
  "layerlens-inspect",
  "layerlens-optics",
+ "layerlens-optimize",
  "layerlens-render",
  "layerlens-simulate",
  "layerlens-voxel",
@@ -1894,6 +1895,7 @@ dependencies = [
  "pollster 0.4.0",
  "rfd",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "toml",
 ]
@@ -1946,6 +1948,22 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "toml",
+]
+
+[[package]]
+name = "layerlens-optimize"
+version = "0.1.0"
+dependencies = [
+ "layerlens-beads",
+ "layerlens-gcode",
+ "layerlens-inspect",
+ "layerlens-simulate",
+ "layerlens-toolpath",
+ "log",
+ "rayon",
+ "serde_json",
+ "thiserror 2.0.21",
+ "zip",
 ]
 
 [[package]]

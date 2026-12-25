@@ -9,11 +9,14 @@
 id = "bridges"
 title = "Bridges"
 look = "Find the six small bridges marked 2 to 25 and look at them from the side. The longest one tells the most."
-compare = "Good: the lower lines droop a little at most. Bad: lines hang loose, or whole bridges have fallen."
-camera = [-0.35, 0.12, 6.5]
-target = [66, 62, 9]
+compare = "Good: the undersides are straight. Bad: the lower lines hang through, as with weak fans or plastic that is too hot."
+camera = [-0.35, 0.05, 9]
+target = [71, 60, 8]
 [step.set]
-"effects.collapse" = [0, 1, 1.7, 2.3, 3]
+"air.part_fan_m_s" = [3, 1, 0.3, 0, 0]
+"air.side_fan_m_s" = [1.5, 0.5, 0.15, 0, 0]
+"air.chamber_fan_m_s" = [0.2, 0.1, 0.05, 0, 0]
+"effects.collapse" = [1, 1, 1.3, 2, 3]
 
 [[step]]
 id = "overhangs"
@@ -35,7 +38,8 @@ camera = [0.35, 0.22, 9]
 target = [74, 20, 7]
 light = [-100, 25]
 [step.set]
-"effects.stringing" = [1, 1.15, 1.3, 1.7, 3]
+"effects.stringing" = [1, 1, 1.3, 2, 3]
+"printer.filament_wetness" = [0, 0.3, 0.5, 0.75, 1]
 
 [[step]]
 id = "flow"
@@ -102,4 +106,5 @@ compare = "Good: the plate lies flat. Bad: the corners lift and you can see unde
 camera = [0.78, 0.03, 7]
 target = [99, 1, 3]
 [step.set]
-"effects.warping" = [0, 1, 1.5, 2.2, 3]
+"effects.warping" = [1, 1.3, 1.7, 2.3, 3]
+"printer.bed_adhesion" = [1, 0.5, 0.3, 0.15, 0.1]

@@ -28,6 +28,7 @@ layerlens ../layerlens-engine/demo_assets/benchy-medium.gcode.3mf    # GUI with 
 layerlens render ../layerlens-engine/demo_assets/multi-color-big.gcode.3mf --out fox.png --size 2048x2048 --samples 512 --setting studio
 layerlens info ../layerlens-engine/demo_assets/cube-simple.gcode.3mf --json
 layerlens inspect project.gcode.3mf --assembly   # flaws, and how the parts fit (--json for scripts)
+layerlens optimize project.3mf --out better.gcode.3mf --tries 14   # better slicer settings (needs Bambu Studio)
 layerlens scenes                                 # list and validate scenes
 layerlens screenshot ../layerlens-engine/demo_assets/benchy-medium.gcode.3mf --out ui.png --advanced   # offscreen GUI capture
 ```
@@ -50,16 +51,25 @@ given with `--sim`, or to `simulation.json` in the config folder, and the print 
 file also remembers whether the simulation is on.
 
 METHOD chooses how it works. PROCESS, the default, follows the printer move by move: nozzle pressure, the room each line
-finds, heat, and what sagged before. The print grows in the view while it is simulated, which takes from a second to
-half a minute. FAST adds the effects to the finished print and is done in a second or two.
+finds, heat in the whole part, stress, and what sagged or curled before. The print grows in the view while it is simulated,
+which takes from a second to about two minutes. FAST adds the effects to the finished print and is done in a second or two.
 
 The INSPECT page (window header, or `I`) shows what is wrong with the simulated print: fallen, sagging, lifted or shifted lines,
-too little or too much plastic, seams, rough tops and strings. They are found when the simulation is done, coloured on the
+weak or split layers, steps in a wall, a part that is knocked over, layer shifts, hits of the nozzle, supports that stick, how much the part shrinks, too little or too much plastic, seams, rough tops and strings. They are found when the simulation is done, coloured on the
 grey print and marked with rings. A click on a ring or a line of the list goes there; `N` and `P` go through the list, `X` cuts
 the print open at the spot, Esc goes back. Pointing at a line measures it against the plan. In the ASSEMBLY view the page also
 measures how the parts fit: the gap as planned and as printed, the overlap that is left at the best place, and the play along
 each axis. The sliders set what counts as tight, clashing, loose or open. The limits are estimates,
 not checked against real prints yet.
+
+The page also says by how much of the strength of solid plastic the supports hold, and when a print is so large that heat or stress
+was followed more coarsely than usual.
+
+The OPTIMIZE page (window header) looks for the slicer settings that print a part best. It needs **Bambu Studio** on the computer
+(Flatpak, Snap, AppImage or installed) and says so if it is missing, and a project that still holds the models. Choose what
+matters (smooth walls, strength, print time), which settings may change, and how many versions to try. Each version is sliced again,
+simulated and inspected; a Bayesian search picks the next one. At the end the page shows the settings, the flaws and the print time before and
+after, and saves the best version as a new `.gcode.3mf`. Your file and your open Bambu Studio are left alone.
 
 The FILAMENTS page (window header) holds the filament library. NEW and DELETE edit it, and ⌘/Ctrl- or Shift-click
 chooses several filaments to EXPORT to a TOML file; IMPORT reads such files back, several at once, and asks about the

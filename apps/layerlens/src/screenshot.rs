@@ -51,6 +51,11 @@ pub struct Shot {
 }
 
 pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, String)> {
+    take_with(file, out, shot, |_| ())
+}
+
+/// Like [`take`]; `prepare` sets the app up before the first frame.
+fn take_with(file: Option<PathBuf>, out: &Path, shot: Shot, prepare: impl FnOnce(&mut App)) -> Result<(), (i32, String)> {
     let Shot { size, page, calibrating, step, advanced, scale, saving, assembly, item, sim } = shot;
     let rs = gpu().map_err(|e| (EXIT_GPU, format!("No usable GPU: {e}.")))?;
     let ctx = egui::Context::default();
@@ -66,6 +71,7 @@ pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, S
     app.calibrating = calibrating;
     app.wizard.go_to(step);
 
+    prepare(&mut app);
     if advanced {
         app.adv = [true; 7];
     }
@@ -97,7 +103,7 @@ pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, S
             app.start_export(std::env::temp_dir().join("layerlens-screenshot-export.png"));
         }
         let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
-        let done = app.doc.is_none() || frame > 3 && !ctx.has_requested_repaint();
+        let done = frame > 3 && !ctx.has_requested_repaint() || app.doc.is_none() && frame > 30;
         let keep_textures = output.is_none();
         let _ = keep_textures;
         output = Some(out_frame);
@@ -237,6 +243,53 @@ mod tests {
         app.show_assembly(true);
         assert!(!app.assembly.shown && app.shown_scene().is_some());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The result of a search and the popup are drawn, and without Bambu Studio the search ends in that popup.
+    #[test]
+    fn the_optimize_page_shows_the_result_and_what_is_missing() {
+        let Ok(rs) = gpu() else { return };
+        let shot = || Shot {
+            size: [1440, 900],
+            page: Page::Optimize,
+            calibrating: false,
+            step: 0,
+            advanced: false,
+            scale: 1.0,
+            saving: false,
+            assembly: false,
+            item: 0,
+            sim: Sim::default(),
+        };
+        let dir = std::env::temp_dir().join(format!("layerlens-optimize-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let show = |app: &mut App| {
+            let (live, found) = crate::optimize::tests::example();
+            app.optimize.show_found("TinyMaker side.gcode.3mf", live, found);
+        };
+        let files = ["start.png", "result.png", "popup.png"].map(|f| dir.join(f));
+        take_with(None, &files[0], shot(), |_| ()).expect("drawn");
+        take_with(None, &files[1], shot(), show).expect("drawn");
+        take_with(None, &files[2], shot(), |app| app.notice = Some(["THE SETTINGS CAN'T BE OPTIMIZED".into(), crate::bambu::MISSING.into()]))
+            .expect("drawn");
+        let pictures = files.map(|f| std::fs::read(f).expect("a picture"));
+        assert!(pictures[0] != pictures[1] && pictures[0] != pictures[2]);
+        // To look at them: LAYERLENS_KEEP=1 cargo test the_optimize_page
+        if std::env::var_os("LAYERLENS_KEEP").is_none() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        let ctx = egui::Context::default();
+        let mut app = App::with_scenes(&ctx, rs, true, &[]);
+        app.page = Page::Optimize;
+        let open = Some(("part.gcode.3mf".to_string(), Arc::new(Vec::new()), 1));
+        app.optimize.start(open, None, &Default::default(), Arc::new(|| ()));
+        let start = std::time::Instant::now();
+        while app.notice.is_none() && start.elapsed().as_secs() < 10 {
+            frame(&ctx, &mut app);
+        }
+        assert!(app.notice.as_ref().is_some_and(|n| n[1].contains("Bambu Studio must be installed")), "{:?}", app.notice);
+        assert!(app.optimize.job.is_none() && app.optimize.found.is_none());
     }
 
     /// Looking at a flaw moves the camera, the lens and the view, and leaves all of them as they were.

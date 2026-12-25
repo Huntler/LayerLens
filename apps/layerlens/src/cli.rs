@@ -1,4 +1,4 @@
-//! The command line: `render`, `info`, `inspect` and `screenshot`. Exit codes: 0 success, 1 bad input, 2 GPU unavailable,
+//! The command line: `render`, `info`, `inspect`, `optimize` and `screenshot`. Exit codes: 0 success, 1 bad input, 2 GPU unavailable,
 //! 3 out of budget at Draft. Progress goes to stderr; `--json` puts machine-readable output on stdout.
 
 use std::io::Write;
@@ -29,7 +29,10 @@ layerlens looks [--json] [--looks DIR]     list post-processing looks (validates
 layerlens info <file> [--json]       layers, tools, colours, features, bounds, memory estimate
 layerlens inspect <file> [--plate N | --assembly] [--sim CONFIG.json] [--no-sim] [--json]
     flaws of the simulated print, and with --assembly how its parts fit; --no-sim checks the fit as planned
-layerlens screenshot [file] --out ui.png [--size WxH] [--page view|filaments|camera|simulation|calibrate|inspect] [--item N] [--step N] [--advanced] [--scale S] [--saving]
+layerlens optimize <project.3mf> --out better.gcode.3mf [--plate N] [--smooth PERCENT] [--strength PERCENT] [--time PERCENT]
+    [--settings outer_wall_speed,seam_position,...] [--tries N] [--seeds N] [--sim CONFIG.json]
+    find slicer settings that print a plate better (needs Bambu Studio, which slices every version)
+layerlens screenshot [file] --out ui.png [--size WxH] [--page view|filaments|camera|simulation|calibrate|inspect|optimize] [--item N] [--step N] [--advanced] [--scale S] [--saving]
     [--sim CONFIG.json] [--no-sim] [--assembly]
 
 --assembly shows all printed parts of a .gcode.3mf put together; --plate, --rotate, --max-layer and --resolution do not apply.
@@ -671,6 +674,59 @@ pub fn inspect(a: &[String]) -> i32 {
     EXIT_OK
 }
 
+/// `layerlens optimize <project>`: better slicer settings for a plate.
+pub fn optimize(a: &[String]) -> i32 {
+    let args = Args::parse(a);
+    let (Some(input), Some(out)) = (args.positional.first(), args.get("--out")) else {
+        eprintln!("{USAGE}");
+        return EXIT_INPUT;
+    };
+    let sim = match sim_flags(&args) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let mut job = layerlens_optimize::Job { config: sim.active().unwrap_or_default(), ..Default::default() };
+    let number = |flag: &str| args.get(flag).and_then(|v| v.trim_end_matches('%').parse::<f32>().ok());
+    job.plate = number("--plate").map_or(job.plate, |v| v as u32);
+    job.tries = number("--tries").map_or(job.tries, |v| v as u32);
+    job.seeds = number("--seeds").map_or(job.seeds, |v| v as u32);
+    let goals = [("--smooth", &mut job.goals.smooth), ("--strength", &mut job.goals.strength), ("--time", &mut job.goals.time)];
+    for (flag, goal) in goals {
+        *goal = number(flag).map_or(*goal, |v| v / 100.0);
+    }
+    if let Some(keys) = args.get("--settings") {
+        job.keys = keys.split(',').map(|k| k.trim().to_string()).collect();
+        if let Some(k) = job.keys.iter().find(|k| layerlens_optimize::Setting::find(k).is_none()) {
+            let known: Vec<&str> = layerlens_optimize::SETTINGS.iter().map(|s| s.key).collect();
+            eprintln!("{k:?} is no setting that can be tried. There are: {}.", known.join(", "));
+            return EXIT_INPUT;
+        }
+    }
+    let bytes = match std::fs::read(input) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("Couldn't open {input}: {e}.");
+            return EXIT_INPUT;
+        }
+    };
+    let progress = |stage: &str, f: f32| progress(stage, f);
+    let found = match crate::optimize::search(crate::bambu::Bambu::find(), bytes, &job, &mut |_| (), &progress, &gcode::Cancel::new()) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("\n{e}");
+            return EXIT_INPUT;
+        }
+    };
+    eprintln!();
+    print!("{}", crate::optimize::report(&found));
+    if let Err(e) = std::fs::write(out, &found.file) {
+        eprintln!("Couldn't write {out}: {e}.");
+        return EXIT_INPUT;
+    }
+    eprintln!("SAVED {out}");
+    EXIT_OK
+}
+
 fn inspection_text(found: &crate::inspect::Inspection) {
     let (r, t) = (&found.report, layerlens_inspect::Tolerances::default());
     for j in &r.joints {
@@ -691,6 +747,12 @@ fn inspection_text(found: &crate::inspect::Inspection) {
     }
     let counts = layerlens_inspect::Severity::ALL.map(|s| format!("{} {}", r.count(s), s.label().to_lowercase()));
     println!("Flaws: {}.", counts.join(", "));
+    if let Some(holds) = found.support {
+        println!("The supports hold on to the part by {:.0} % of the strength of solid plastic.", holds * 100.0);
+    }
+    if let Some(large) = found.coarse.text() {
+        println!("{large}");
+    }
     for f in &r.findings {
         let part = f.part.map_or(String::new(), |p| format!("{}: ", found.name(p)));
         let [x, y, z] = f.at;
@@ -753,7 +815,10 @@ fn inspection_json(found: &crate::inspect::Inspection) {
             )
         })
         .collect();
-    println!("{{\"joints\":[{}],\"flaws\":[{}]}}", joints.join(","), flaws.join(","));
+    let coarse =
+        format!("{{\"heat\":{},\"stress\":{}}}", found.coarse.heat.map_or("null".into(), number), found.coarse.stress.map_or("null".into(), number));
+    let support = found.support.map_or("null".into(), number);
+    println!("{{\"joints\":[{}],\"flaws\":[{}],\"coarse\":{coarse},\"support\":{support}}}", joints.join(","), flaws.join(","));
 }
 
 pub fn info(a: &[String]) -> i32 {
@@ -880,6 +945,7 @@ pub fn screenshot(a: &[String]) -> i32 {
         "filaments" => crate::app::Page::Filaments,
         "camera" => crate::app::Page::Camera,
         "inspect" => crate::app::Page::Inspect,
+        "optimize" => crate::app::Page::Optimize,
         "simulation" | "simulator" | "calibrate" => crate::app::Page::Simulation,
         _ => crate::app::Page::View,
     };

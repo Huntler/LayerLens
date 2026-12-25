@@ -16,6 +16,7 @@ layerlens-optics = { path = "../layerlens-engine/crates/optics" }
 layerlens-beads = { path = "../layerlens-engine/crates/beads" }
 layerlens-simulate = { path = "../layerlens-engine/crates/simulate" }
 layerlens-inspect = { path = "../layerlens-engine/crates/inspect" }
+layerlens-optimize = { path = "../layerlens-engine/crates/optimize" }
 layerlens-render = { path = "../layerlens-engine/crates/render" }
 layerlens-egui = { path = "../layerlens-engine/crates/egui" }
 eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "accesskit", "wayland", "x11"] }
@@ -24,6 +25,7 @@ egui-wgpu = "0.37"
 toml = "0.8"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 rfd = "0.15"
 directories = "6"
 log = "0.4"

@@ -81,7 +81,14 @@ pub fn build(req: &Request, progress: &dyn Progress, cancel: &Cancel, show: &mut
     show(&scene);
     let mut done: Vec<Part> = Vec::new();
     let mut fits: Vec<FitPart> = Vec::new();
-    let mut inspection = Inspection { report: Report::default(), prints: Vec::new(), plans: Vec::new(), names: Vec::new() };
+    let mut inspection = Inspection {
+        report: Report::default(),
+        coarse: inspect::Coarse::default(),
+        support: None,
+        prints: Vec::new(),
+        plans: Vec::new(),
+        names: Vec::new(),
+    };
     let mut used = [false; 16];
     let count = plates.len() as f32;
     for (i, plate) in plates.drain(..).enumerate() {
@@ -107,6 +114,10 @@ pub fn build(req: &Request, progress: &dyn Progress, cancel: &Cancel, show: &mut
             let mut looked = inspect::look_over(&mut own, &plan, &(), cancel)?;
             let at = done.len() as u32;
             inspection.report.findings.extend(looked.report.findings.drain(..).map(|f| f.placed(at, &placement)));
+            // A large print is followed in larger cells; keep the largest of all the parts.
+            inspection.coarse = inspection.coarse.and(looked.coarse);
+            // The part whose supports come off worst counts.
+            inspection.support = [inspection.support, looked.support].into_iter().flatten().reduce(f32::max);
             inspection.names.push(part.name.clone());
             let (plan, layers) = looked.plans.remove(0);
             let print = Part { placement, ..looked.prints.remove(0) };

@@ -285,7 +285,7 @@ mod tests {
             for (path, values) in &step.set {
                 let p = SimConfig::parameters().iter().find(|p| p.path == path).unwrap_or_else(|| panic!("{path}"));
                 assert!(values.iter().all(|v| (p.min..=p.max).contains(v)), "{path}");
-                assert!(values.is_sorted(), "{path} goes from good to bad");
+                assert!(values.is_sorted() || values.iter().rev().is_sorted(), "{path} goes from good to bad");
             }
             let files = pictures(&step.id).unwrap_or_else(|| panic!("no pictures for {}", step.id));
             assert!(files.iter().all(|f| image::load_from_memory(f).is_ok()), "{}", step.id);

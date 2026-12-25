@@ -13,6 +13,7 @@ use layerlens_egui::SceneView;
 use layerlens_gcode::{self as gcode, HeaderFilaments};
 use layerlens_gcode::{Feature, Toolpaths};
 use layerlens_optics::{self as optics, Filament, Library, Surface};
+use layerlens_render::live::Live;
 use layerlens_render::{self as render, Camera, Catalog, ColorBy, Light, Looks, Scene, Setting, SettingDef, View};
 use layerlens_simulate::Laying;
 use layerlens_simulate::config::{Method, SimConfig};
@@ -21,6 +22,7 @@ use layerlens_voxel::{self as voxel, Resolution, Volume};
 use crate::calibrate::{self, Wizard};
 use crate::inspect::{self, Inspection};
 use crate::jobs::Job;
+use crate::optimize;
 use crate::sim::{self, Sim};
 use crate::simulator;
 use crate::theme::{self, Icon, Type, m, tok};
@@ -32,6 +34,7 @@ pub enum Page {
     Camera,
     Simulation,
     Inspect,
+    Optimize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -116,13 +119,20 @@ pub struct App {
     pub doc: Option<Doc>,
     load: Option<Job<Loaded>>,
     rebuild: Option<Job<Rebuilt>>,
-    /// The latest picture of the print that `rebuild` simulates.
-    growing: Arc<std::sync::Mutex<Option<Scene>>>,
+    /// The print that `rebuild` simulates, as it grows: where the job puts it, and what is on the screen.
+    growing: Arc<std::sync::Mutex<Option<Live>>>,
+    live: Option<Live>,
+    /// The finished print, while the picture still grows.
+    grown: Option<Rebuilt>,
     export: Option<Job<PathBuf>>,
     /// The printed parts of the project put together.
     pub assembly: assembly::State,
     /// The INSPECT page.
     pub inspect: inspect::State,
+    /// The OPTIMIZE page.
+    pub optimize: optimize::State,
+    /// What the user has to be told before anything else: a title and a text.
+    pub notice: Option<[String; 2]>,
     /// The view the scenes were last given.
     pushed_view: Option<View>,
     /// The camera of the view that is not shown: the plate's or the assembly's.
@@ -289,9 +299,13 @@ impl App {
             load: None,
             rebuild: None,
             growing: Arc::default(),
+            live: None,
+            grown: None,
             export: None,
             assembly: assembly::State::default(),
             inspect: inspect::State::default(),
+            optimize: optimize::State::default(),
+            notice: None,
             pushed_view: None,
             #[cfg(test)]
             picture: None,
@@ -666,6 +680,7 @@ impl App {
             j.cancel.cancel();
         }
         self.growing = Arc::default();
+        (self.live, self.grown) = (None, None);
     }
 
     /// Builds the shown print again with the current resolution, rotation and simulation.
@@ -707,15 +722,15 @@ impl App {
                 Some(c) if live && c.method == Method::Process => {
                     let empty = target().scene(v.clone(), Some(&Default::default()), cancel)?;
                     empty.set_view(view);
-                    let mut grows = sim::Growing::new(&device, empty, &base_paths, rotation_z);
-                    let mut show = |laying: Laying| {
-                        if let Some(scene) = grows.add(&laying) {
-                            if let Ok(mut slot) = growing.lock() {
-                                *slot = Some(scene);
-                            }
-                            repaint();
-                        }
-                    };
+                    let [cx, cy, _] = base_paths.model_bounds.center();
+                    let turn = ([cx, cy], rotation_z.to_radians());
+                    let (live, feed) = Live::new(&device, &queue, &empty, base_paths.layers.len(), turn).unzip();
+                    if let Ok(mut slot) = growing.lock() {
+                        *slot = live;
+                    }
+                    repaint();
+                    let mut feed = feed; // dropped with this block: then the print is done
+                    let mut show = |laying: Laying| feed.iter_mut().for_each(|f| sim::feed(f, &laying));
                     Some(sim::print_live(&base_paths, c, rotation_z, progress, cancel, &mut show)?)
                 }
                 Some(c) => Some(sim::print(&base_paths, c, rotation_z, progress, cancel)?),
@@ -741,13 +756,28 @@ impl App {
         }
     }
 
-    /// Shows the latest picture of the print that is being simulated, with what was changed since its start.
-    fn show_growing(&mut self) {
-        let Some(scene) = self.growing.lock().ok().and_then(|mut s| s.take()) else { return };
-        self.bring_up_to_date(&scene);
-        if let Some(doc) = &mut self.doc {
-            doc.scene = scene;
+    /// Lets the print that is being simulated grow on the screen. Gives whether it still does.
+    fn show_growing(&mut self) -> bool {
+        if let Some(live) = self.growing.lock().ok().and_then(|mut s| s.take()) {
+            self.bring_up_to_date(live.scene());
+            if let Some(doc) = &mut self.doc {
+                doc.scene = live.scene().clone();
+            }
+            self.live = Some(live);
         }
+        let Some(live) = &mut self.live else { return false };
+        let tick = live.tick(&self.rs.queue);
+        if tick.moved {
+            let scene = live.scene().clone();
+            self.bring_up_to_date(&scene);
+            if let Some(doc) = &mut self.doc {
+                doc.scene = scene;
+            }
+        }
+        if !tick.done {
+            (self.repaint)();
+        }
+        !tick.done
     }
 
     /// Gives a scene from a job what was changed since the job began.
@@ -797,12 +827,28 @@ impl App {
                 Err(e) => self.error("ERROR", format!("Couldn't open the file: {e}.")),
             }
         }
-        self.show_growing();
+        let grows = self.show_growing();
         self.poll_assembly();
-        if let Some(r) = self.rebuild.as_ref().and_then(|j| j.take()) {
+        let mut done = self.rebuild.as_ref().and_then(|j| j.take());
+        if done.is_some() {
             self.rebuild = None;
+        }
+        // The picture grows to its end before the finished print takes its place.
+        if grows && let Some(Ok(r)) = done {
+            self.grown = Some(r);
+            done = None;
+        } else if !grows && let Some(r) = self.grown.take() {
+            done = Some(Ok(r));
+        }
+        if let Some(r) = done {
+            let grew = self.live.take().is_some();
             match r {
                 Ok((paths, rotation_z, v, scene, found)) => {
+                    if grew {
+                        // Stress bends the finished print a little: it moves there softly.
+                        self.sv.blend();
+                    }
+                    self.bring_up_to_date(&scene);
                     self.pushed_view = None;
                     self.last_scene_setting = None;
                     if let Some(doc) = &mut self.doc {
@@ -831,7 +877,9 @@ impl App {
                 Err(e) => self.error("ERROR", format!("Couldn't save the image: {e}.")),
             }
         }
+        self.poll_optimize();
         let running = [
+            self.optimize.job.as_ref().map(|j| j.progress()),
             self.assembly.job.as_ref().map(|j| j.progress()),
             self.load.as_ref().map(|j| j.progress()),
             // In the assembly its own progress counts.
@@ -885,6 +933,10 @@ impl App {
 
     /// Renders the still image to `path` in the background (progress and cancel in the UI).
     pub fn start_export(&mut self, path: PathBuf) {
+        if self.live.is_some() && !self.assembly.shown {
+            self.error("NOT YET", "The print is still growing; save the image when it is done.".into());
+            return;
+        }
         let Some(shown) = self.shown_scene() else { return };
         if self.export.is_some() {
             return;
@@ -1334,6 +1386,7 @@ impl App {
                 Page::Camera => self.left_camera(ui),
                 Page::Simulation => self.left_simulation(ui),
                 Page::Inspect => self.left_inspect(ui),
+                Page::Optimize => self.left_optimize(ui),
             }
         });
         if self.page != Page::Inspect && self.inspect.selected.is_some() {
@@ -1345,7 +1398,8 @@ impl App {
             self.push_view();
         }
         egui::CentralPanel::default().frame(Frame::NONE.fill(tok::BG)).show(ui, |ui| match self.page {
-            Page::View | Page::Camera | Page::Simulation | Page::Inspect => self.main_view(ui),
+            Page::Optimize if self.optimize.shows() => self.main_optimize(ui),
+            Page::View | Page::Camera | Page::Simulation | Page::Inspect | Page::Optimize => self.main_view(ui),
             Page::Filaments => self.main_library(ui),
         });
         // Hairlines between header/left/footer.
@@ -1370,13 +1424,18 @@ impl App {
                 None => self.import = Some(import),
             }
         }
+        if let Some([title, text]) = &self.notice
+            && theme::notice(ui.ctx(), title, text)
+        {
+            self.notice = None;
+        }
         self.keeper.note(self.camera_settings());
     }
 
     fn input(&mut self, ctx: &egui::Context) {
         // While the import popup is open nothing else happens: the popup decides, and the library must not
         // change behind it.
-        if self.import.is_some() {
+        if self.import.is_some() || self.notice.is_some() {
             return;
         }
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
@@ -1496,11 +1555,11 @@ impl App {
         theme::vrule(ui, x, rect.min.y, rect.max.y);
         x += 20.0;
         // Page cells.
-        let cells_rect = Rect::from_min_size(Pos2::new(x, cy - m::CONTROL_H * 0.5), Vec2::new(520.0, m::CONTROL_H));
+        let cells_rect = Rect::from_min_size(Pos2::new(x, cy - m::CONTROL_H * 0.5), Vec2::new(620.0, m::CONTROL_H));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cells_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        let pages = [Page::View, Page::Filaments, Page::Camera, Page::Simulation, Page::Inspect];
+        let pages = [Page::View, Page::Filaments, Page::Camera, Page::Simulation, Page::Inspect, Page::Optimize];
         let sel = pages.iter().position(|p| *p == self.page);
-        if let Some(i) = theme::cells(&mut child, &["VIEW", "FILAMENTS", "CAMERA", "SIMULATION", "INSPECT"], sel, false) {
+        if let Some(i) = theme::cells(&mut child, &["VIEW", "FILAMENTS", "CAMERA", "SIMULATION", "INSPECT", "OPTIMIZE"], sel, false) {
             self.page = pages[i];
         }
         x = child.min_rect().max.x + 20.0;
@@ -2188,7 +2247,7 @@ impl App {
         // The eyebrow number follows the last section of the left column.
         let no = match self.page {
             Page::Camera => "03",
-            Page::Simulation => "02",
+            Page::Simulation | Page::Optimize => "02",
             Page::Inspect => "04",
             _ => "06",
         };
@@ -2361,6 +2420,80 @@ impl App {
         let was_on = self.sim.is_on();
         if simulator::panel(ui, ui.max_rect(), &mut self.sim, &mut self.sim_edit, &mut self.calibrating) {
             self.sim_changed(was_on);
+        }
+    }
+
+    // ---------------------------------------------------------------- optimize page
+
+    /// Tells the user something in a popup, and keeps it in the footer.
+    fn tell(&mut self, title: &str, text: String) {
+        self.error("ERROR", text.clone());
+        self.notice = Some([title.to_string(), text]);
+    }
+
+    fn left_optimize(&mut self, ui: &mut Ui) {
+        let open = self.doc.as_ref().map(|d| (d.name.clone(), d.source.clone(), d.plate.unwrap_or(1)));
+        match optimize::panel(ui, &mut self.optimize, &open) {
+            Some(optimize::Action::Choose) => self.choose_project(),
+            Some(optimize::Action::Start) => {
+                self.optimize.start(open, crate::bambu::Bambu::find(), &self.sim.config, self.repaint.clone());
+            }
+            Some(optimize::Action::Cancel) => {
+                if let Some(j) = &self.optimize.job {
+                    j.cancel.cancel();
+                }
+            }
+            Some(optimize::Action::Save | optimize::Action::Open(_)) | None => {}
+        }
+    }
+
+    fn main_optimize(&mut self, ui: &mut Ui) {
+        let rect = ui.max_rect().shrink(m::MARGIN);
+        match optimize::main(ui, rect, &self.optimize) {
+            Some(optimize::Action::Save) => self.save_optimized(),
+            Some(optimize::Action::Open(path)) => {
+                self.open(path, None);
+                self.page = Page::View;
+            }
+            _ => {}
+        }
+    }
+
+    fn choose_project(&mut self) {
+        if self.headless {
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new().add_filter("Bambu Studio project", &["3mf"]).pick_file() else { return };
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let read = std::fs::read(&path).map_err(|e| format!("Couldn't read {name}: {e}."));
+        if let Err(e) = read.and_then(|bytes| self.optimize.choose(name, bytes)) {
+            self.tell("THIS PROJECT CAN'T BE USED", e);
+        }
+    }
+
+    fn save_optimized(&mut self) {
+        let Some(found) = self.optimize.found.as_ref().filter(|_| !self.headless) else { return };
+        let dialog = rfd::FileDialog::new().add_filter("Bambu Studio project", &["3mf"]).set_file_name(self.optimize.file_name());
+        let Some(path) = dialog.save_file() else { return };
+        match std::fs::write(&path, &found.file) {
+            Ok(()) => {
+                self.status = (StatusKind::Ready, "SAVED".into(), path.display().to_string());
+                self.optimize.saved = Some(path);
+            }
+            Err(e) => self.tell("NOT SAVED", format!("Couldn't write {}: {e}.", path.display())),
+        }
+    }
+
+    fn poll_optimize(&mut self) {
+        let Some(done) = self.optimize.job.as_ref().and_then(|j| j.take()) else { return };
+        self.optimize.job = None;
+        match done {
+            Ok(found) => {
+                self.optimize.found = Some(found);
+                self.status = (StatusKind::Ready, "OPTIMIZED".into(), String::new());
+            }
+            Err(e) if e == "cancelled" => self.status = (StatusKind::Ready, "OPTIMIZING CANCELLED".into(), String::new()),
+            Err(e) => self.tell("THE SETTINGS CAN'T BE OPTIMIZED", e),
         }
     }
 

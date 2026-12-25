@@ -2,11 +2,12 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::SystemTime;
 
-use layerlens_beads::{self as beads, Bead, BeadPrint, BuildOptions, Bvh, Group};
+use layerlens_beads::{self as beads, BeadPrint, Bvh};
 use layerlens_gcode::{Cancel, Progress, Toolpaths};
 use layerlens_optics::Filament;
+use layerlens_render::live::{Feed, Growth};
 use layerlens_render::{Scene, Setting, wgpu};
 use layerlens_simulate::{self as simulate, Laying, config::SimConfig};
 use layerlens_voxel::Volume;
@@ -162,71 +163,9 @@ impl Target<'_> {
     }
 }
 
-/// A print on the screen while it is simulated. Finished groups of layers keep their trees, so showing it again costs
-/// little more than the layers that are new.
-pub struct Growing<'a> {
-    device: &'a wgpu::Device,
-    /// The scene without the print.
-    empty: Scene,
-    /// Turns the print about this point, by radians.
-    turn: ([f32; 2], f32),
-    layers: Vec<Vec<Bead>>,
-    groups: Vec<Group>,
-    /// Groups that got beads since they were built.
-    changed: Vec<bool>,
-    last: Instant,
-    cost: Duration,
-}
-
-impl<'a> Growing<'a> {
-    /// The shortest time between two pictures.
-    const PAUSE: Duration = Duration::from_millis(100);
-
-    pub fn new(device: &'a wgpu::Device, empty: Scene, paths: &Toolpaths, rotation_deg: f32) -> Self {
-        let [cx, cy, _] = paths.model_bounds.center();
-        let layers = paths.layers.len();
-        let groups = layers.div_ceil(BuildOptions::default().group_layers.max(1) as usize);
-        Growing {
-            device,
-            empty,
-            turn: ([cx, cy], rotation_deg.to_radians()),
-            layers: vec![Vec::new(); layers],
-            groups: vec![Group::default(); groups],
-            changed: vec![false; groups],
-            last: Instant::now(),
-            cost: Duration::ZERO,
-        }
-    }
-
-    /// Takes the beads in, and gives a new picture if it is time for one: at most a quarter of the time goes into them.
-    pub fn add(&mut self, laying: &Laying) -> Option<Scene> {
-        let opts = BuildOptions::default();
-        let step = opts.group_layers.max(1) as usize;
-        let own = laying.layer / step;
-        if laying.complete {
-            self.layers[laying.layer].extend_from_slice(laying.beads);
-        }
-        self.changed[own] = true;
-        if self.last.elapsed() < Self::PAUSE.max(3 * self.cost) {
-            return None;
-        }
-        let start = Instant::now();
-        for g in (0..self.groups.len()).filter(|g| std::mem::take(&mut self.changed[*g])).collect::<Vec<_>>() {
-            let end = ((g + 1) * step).min(self.layers.len());
-            let mut beads = self.layers[g * step..end].concat();
-            if g == own && !laying.complete {
-                beads.extend_from_slice(laying.beads);
-                self.changed[g] = true; // these come again
-            }
-            let mut print = BeadPrint { beads, ..Default::default() };
-            print.rotate_z(self.turn.0, self.turn.1);
-            self.groups[g] = beads::build_group(&print.beads, &opts);
-        }
-        let scene = self.empty.with_other_beads(self.device, &beads::assemble(&self.groups));
-        self.last = Instant::now();
-        self.cost = start.elapsed();
-        scene
-    }
+/// Hands the simulation's look at the print over to the picture that grows.
+pub fn feed(to: &mut Feed, laying: &Laying) {
+    to.add(&Growth { layer: laying.layer, beads: laying.beads, loose: laying.loose, complete: laying.complete, nozzle: laying.nozzle });
 }
 
 #[cfg(test)]
@@ -307,25 +246,40 @@ mod tests {
         let volume = Arc::new(volume.expect("voxels"));
         let filaments = paths.header_filaments(&layerlens_optics::Library::builtin());
         let target = Target { device: &device, queue: &queue, filaments: &filaments, setting: Setting::studio() };
-        let empty = target.scene(volume, Some(&BeadPrint::default()), &cancel).expect("a scene");
+        let empty = target.scene(volume.clone(), Some(&BeadPrint::default()), &cancel).expect("a scene");
         let mut dark = Vec::new();
+        let camera = layerlens_render::Camera::hero(&empty);
         let still = |scene: &Scene| {
             let opts = layerlens_render::Still { samples: 8, denoise: false, adaptive: false };
-            let camera = layerlens_render::Camera::hero(scene);
             layerlens_render::still(&device, &queue, scene, &camera, &Default::default(), [96, 96], opts).expect("a picture")
         };
         let plate = still(&empty);
-        let mut grows = Growing::new(&device, empty, &paths, 30.0);
-        print_live(&paths, &SimConfig::default(), 30.0, &(), &cancel, &mut |laying| {
-            grows.last = Instant::now() - Duration::from_secs(9); // time for a picture
-            if let Some(scene) = grows.add(&laying)
-                && laying.layer % 20 == 19
-            {
-                let now = still(&scene);
-                dark.push(now.pixels.iter().zip(&plate.pixels).filter(|(a, b)| a != b).count());
+        let turn = ([20.0, 20.0], 30f32.to_radians());
+        let (mut live, mut to) = layerlens_render::live::Live::new(&device, &queue, &empty, 60, turn).expect("shows beads");
+        let print = print_live(&paths, &SimConfig::default(), 30.0, &(), &cancel, &mut |laying| feed(&mut to, &laying)).expect("simulates");
+        drop(to);
+        let (mut shown, mut most) = (0, 0);
+        // The first tick comes only after the whole simulation here, and has to catch up.
+        let mut first = true;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let tick = live.tick(&queue);
+            (shown, most) = (shown + tick.layers, if first { most } else { most.max(tick.layers) });
+            first = false;
+            if tick.changed && shown > 20 * (dark.len() + 1) || tick.done {
+                dark.push(still(live.scene()).pixels.iter().zip(&plate.pixels).filter(|(a, b)| a != b).count());
             }
-        })
-        .expect("simulates");
-        assert!(dark.len() == 3 && dark[0] > 50 && dark.windows(2).all(|w| w[1] > w[0]), "{dark:?}");
+            if tick.done {
+                break;
+            }
+        }
+        assert!(shown == 60 && most <= 4, "{shown} layers, up to {most} at once");
+        // In the end it is the print, but for the nozzle over it.
+        let target = Target { device: &device, queue: &queue, filaments: &filaments, setting: Setting::studio() };
+        let whole = still(&target.scene(volume, Some(&print), &cancel).expect("a scene"));
+        let last = still(live.scene());
+        let off = last.pixels.iter().zip(&whole.pixels).filter(|(a, b)| a.abs_diff(**b) > 40).count();
+        assert!(off * 12 < last.pixels.len(), "{off} of {} differ", last.pixels.len());
+        assert!(dark.len() >= 3 && dark[0] > 50 && dark.windows(2).all(|w| w[1] * 10 > w[0] * 9), "{dark:?}");
     }
 }

@@ -415,6 +415,21 @@ pub fn advanced_switch(ui: &mut Ui, rect_right: Pos2, open: &mut bool, tuned: bo
     resp.on_hover_cursor(CursorIcon::PointingHand);
 }
 
+/// A popup that says something and waits until it is read. True when it is closed.
+pub fn notice(ctx: &egui::Context, title: &str, text: &str) -> bool {
+    let frame = egui::Frame::NONE.fill(tok::BG).stroke(Stroke::new(1.0, tok::LINE_STRONG)).inner_margin(egui::Margin::same(m::MARGIN as i8));
+    let mut read = false;
+    let resp = egui::Modal::new(egui::Id::unique("notice")).frame(frame).show(ctx, |ui| {
+        ui.set_width(480.0 - 2.0 * m::MARGIN);
+        label(ui, title, Type::Label, tok::BAD);
+        ui.add_space(8.0);
+        ui.add(egui::Label::new(egui::RichText::new(text).font(Type::Body.font()).color(tok::INK)).wrap());
+        ui.add_space(14.0);
+        read = button(ui, "OK", true, true, 0.0).clicked();
+    });
+    read || resp.should_close()
+}
+
 /// Line icons drawn in code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
