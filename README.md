@@ -86,7 +86,9 @@ file shows its own settings and leaves the kept ones alone.
 The CALIBRATE button on the SIMULATION page matches the simulation to your printer: print the 3D printer test, compare
 it with the sample pictures step by step, and apply the result to the same config. The samples and their settings are
 in `assets/calibration`: `steps.toml` describes the steps, and `render.py` renders the pictures again after the
-simulation has changed.
+simulation has changed (about 15 to 20 minutes). The part is "All In One 3D Printer test" by majda107
+([Thingiverse 2656594](https://www.thingiverse.com/thing:2656594)), remixed as "Ultimate 3D Printer Test Plate" by Sigala3D. The
+defaults were compared with one from a Bambu Lab X2D.
 
 ## Scenes
 

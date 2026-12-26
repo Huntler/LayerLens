@@ -27,7 +27,8 @@ camera = [1.2, -0.1, 4.5]
 target = [33, 80, 50]
 light = [60, 10]
 [step.set]
-"effects.sagging" = [0, 0.5, 1, 2, 3]
+"air.holds_from" = [0.15, 0.3, 0.45, 0.6, 0.75]
+"effects.sagging" = [0.5, 1, 1.7, 2.4, 3]
 
 [[step]]
 id = "strings"
@@ -96,7 +97,7 @@ camera = [3.35, 0.35, 13]
 target = [81, 13, 7]
 light = [60, 15]
 [step.set]
-"effects.seams" = [0, 0.8, 1.5, 2.2, 3]
+"effects.seams" = [0, 1, 1.6, 2.3, 3]
 
 [[step]]
 id = "warping"

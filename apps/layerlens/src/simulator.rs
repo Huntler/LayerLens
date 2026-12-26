@@ -82,6 +82,7 @@ const GROUPS: &[(&str, &[Row])] = &[
             ("air.part_fan_m_s", "Cools what hangs free"),
             ("air.side_fan_m_s", "If the print uses it"),
             ("air.chamber_fan_m_s", "Stirs the air"),
+            ("air.holds_from", "Low: steep overhangs hold"),
             ("air.link_mm", "Small: finer but slower"),
         ],
     ),

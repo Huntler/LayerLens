@@ -7,6 +7,7 @@ TEST.gcode is the sliced 3D printer test (100 x 100 x 60.4 mm, PLA). Needs `carg
 Pillow.
 """
 import json, math, subprocess, sys, tempfile, tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image
@@ -17,6 +18,7 @@ SIZE = (960, 720)
 BOX = (100, 100, 60.4)  # the print
 HERO = (0.55, 0.42)  # the studio's camera, which the zoom is measured with
 DIST = 2.2 * 100
+AT_ONCE = 3  # pictures at a time; each needs about 1 GB of graphics memory
 
 
 def dot(a, b):
@@ -63,15 +65,17 @@ def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     gcode, only = sys.argv[1], sys.argv[2:]
+    jobs = []
     if not only or "overview" in only:
-        render(gcode, HERE / "overview.jpg", {}, camera(0.55, 0.42, 1.0, [50, 50, 25]), None)
+        jobs.append((HERE / "overview.jpg", {}, camera(0.55, 0.42, 1.0, [50, 50, 25]), None))
     for step in tomllib.loads((HERE / "steps.toml").read_text())["step"]:
         if only and step["id"] not in only:
             continue
         cam = camera(*step["camera"], step["target"])
         for i in range(len(next(iter(step["set"].values())))):
             values = {path: v[i] for path, v in step["set"].items()}
-            render(gcode, HERE / f"{step['id']}-{i}.jpg", values, cam, step.get("light"))
-
+            jobs.append((HERE / f"{step['id']}-{i}.jpg", values, cam, step.get("light")))
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        list(pool.map(lambda job: render(gcode, *job), jobs))
 
 main()

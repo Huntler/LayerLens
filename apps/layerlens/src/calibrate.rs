@@ -227,7 +227,7 @@ fn introduction(ui: &mut Ui) {
     text(ui, "Make the simulation look like the prints that come off your own printer.", tok::INK);
     ui.add_space(8.0);
     let steps = [
-        "Print the 3D printer test shown here, with the filament and the settings you normally use. Leave supports off.",
+        "Print the part shown here: \"All In One 3D Printer test\" by majda107 (thingiverse.com/thing:2656594), or \"Ultimate 3D Printer Test Plate\" by Sigala3D. Use the filament and settings you normally use, and leave supports off.",
         "Let it cool down and take it off the bed. Don't clean it: the flaws are what you compare.",
         "Have a lamp ready. Light from the side shows the most.",
     ];
