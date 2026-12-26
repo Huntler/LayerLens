@@ -6,10 +6,18 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
+default-run = "layerlens"
+
+[lib]
+path = "src/lib.rs"
 
 [[bin]]
 name = "layerlens"
 path = "src/main.rs"
+
+[[bin]]
+name = "layerlens-gui"
+path = "src/bin/layerlens-gui.rs"
 
 [dependencies]
 layerlens-gcode.workspace = true
