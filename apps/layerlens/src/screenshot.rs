@@ -47,6 +47,8 @@ pub struct Shot {
     pub assembly: bool,
     /// The entry of the INSPECT page to look at, from 1; 0 for the whole print.
     pub item: usize,
+    /// The question asked on quitting with unsaved filaments.
+    pub quit: bool,
     pub sim: Sim,
 }
 
@@ -56,7 +58,7 @@ pub fn take(file: Option<PathBuf>, out: &Path, shot: Shot) -> Result<(), (i32, S
 
 /// Like [`take`]; `prepare` sets the app up before the first frame.
 fn take_with(file: Option<PathBuf>, out: &Path, shot: Shot, prepare: impl FnOnce(&mut App)) -> Result<(), (i32, String)> {
-    let Shot { size, page, calibrating, step, advanced, scale, saving, assembly, item, sim } = shot;
+    let Shot { size, page, calibrating, step, advanced, scale, saving, assembly, item, quit, sim } = shot;
     let rs = gpu().map_err(|e| (EXIT_GPU, format!("No usable GPU: {e}.")))?;
     let ctx = egui::Context::default();
     let mut app = App::with_scenes(&ctx, rs.clone(), true, &[]);
@@ -71,6 +73,9 @@ fn take_with(file: Option<PathBuf>, out: &Path, shot: Shot, prepare: impl FnOnce
     app.calibrating = calibrating;
     app.wizard.go_to(step);
 
+    if quit {
+        app.ask_quit();
+    }
     prepare(&mut app);
     if advanced {
         app.adv = [true; 7];
@@ -259,6 +264,7 @@ mod tests {
             saving: false,
             assembly: false,
             item: 0,
+            quit: false,
             sim: Sim::default(),
         };
         let dir = std::env::temp_dir().join(format!("layerlens-optimize-{}", std::process::id()));

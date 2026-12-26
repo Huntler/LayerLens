@@ -23,6 +23,7 @@ use crate::calibrate::{self, Wizard};
 use crate::inspect::{self, Inspection};
 use crate::jobs::Job;
 use crate::optimize;
+use crate::quit::{self, Answer, Quit};
 use crate::sim::{self, Sim};
 use crate::simulator;
 use crate::theme::{self, Icon, Type, m, tok};
@@ -170,6 +171,7 @@ pub struct App {
     /// The rows chosen with ⌘/Ctrl- or Shift-click; empty means only `lib_sel`.
     lib_marked: BTreeSet<usize>,
     lib_dirty: bool,
+    quit: Quit,
     fil_open: Option<usize>,
     hex_edit: Vec<String>,
     lib_hex: String,
@@ -336,6 +338,7 @@ impl App {
             lib_sel: 0,
             lib_marked: BTreeSet::new(),
             lib_dirty: false,
+            quit: Quit::No,
             fil_open: None,
             hex_edit: Vec::new(),
             warnings_open: false,
@@ -1247,14 +1250,59 @@ impl App {
         }
     }
 
-    fn save_library(&mut self) {
-        let Some(p) = self.library_path.clone() else { return };
-        match self.library.save(&p) {
-            Ok(()) => {
+    /// Writes the library to the user's file; a failure is shown and returned.
+    fn save_library(&mut self) -> Result<(), String> {
+        let saved = match &self.library_path {
+            Some(p) => self.library.save(p).map(|()| p.display().to_string()).map_err(|e| e.to_string()),
+            None => Err("there is no settings folder to keep it in".into()),
+        };
+        match saved {
+            Ok(path) => {
                 self.lib_dirty = false;
-                self.status = (StatusKind::Ready, "LIBRARY SAVED".into(), p.display().to_string());
+                self.status = (StatusKind::Ready, "LIBRARY SAVED".into(), path);
+                Ok(())
             }
-            Err(e) => self.error("ERROR", format!("Couldn't save the filament library: {e}.")),
+            Err(e) => {
+                let said = format!("Couldn't save the filament library: {e}.");
+                self.error("ERROR", said.clone());
+                Err(said)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- quitting
+
+    /// Stops a close of the window while the library has unsaved changes, and asks. Our own close button, the
+    /// system's and the window manager's all arrive here. Call it from `eframe::App::logic`, which also runs
+    /// while the window is hidden.
+    pub fn guard_close(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|i| i.viewport().close_requested()) || !self.lib_dirty || self.quit == Quit::Yes {
+            return;
+        }
+        ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        if self.quit == Quit::No {
+            self.ask_quit();
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+    }
+
+    /// Puts the question about the unsaved library on screen.
+    pub fn ask_quit(&mut self) {
+        self.quit = Quit::Asking(None);
+    }
+
+    fn answer_quit(&mut self, ctx: &egui::Context, answer: Answer) {
+        self.quit = match answer {
+            Answer::Cancel => Quit::No,
+            Answer::Discard => Quit::Yes,
+            Answer::Save => match self.save_library() {
+                Ok(()) => Quit::Yes,
+                Err(e) => Quit::Asking(Some(e)),
+            },
+        };
+        if self.quit == Quit::Yes {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
         }
     }
 
@@ -1429,13 +1477,19 @@ impl App {
         {
             self.notice = None;
         }
+        // Last, so it lies over every other popup.
+        if let Quit::Asking(error) = &self.quit
+            && let Some(answer) = quit::popup(ui.ctx(), error.as_deref())
+        {
+            self.answer_quit(ui.ctx(), answer);
+        }
         self.keeper.note(self.camera_settings());
     }
 
     fn input(&mut self, ctx: &egui::Context) {
         // While the import popup is open nothing else happens: the popup decides, and the library must not
         // change behind it.
-        if self.import.is_some() || self.notice.is_some() {
+        if self.import.is_some() || self.notice.is_some() || self.quit != Quit::No {
             return;
         }
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
@@ -1941,7 +1995,7 @@ impl App {
                             None => self.library.filaments.push(nf),
                         }
                         self.lib_dirty = true;
-                        self.save_library();
+                        let _ = self.save_library(); // the footer says how it went
                     }
                 });
             }
@@ -2644,7 +2698,7 @@ impl App {
                 ui.horizontal(|ui| {
                     let can = self.lib_dirty && self.library_path.is_some();
                     if theme::button(ui, "SAVE LIBRARY", true, can, 0.0).clicked() {
-                        self.save_library();
+                        let _ = self.save_library(); // the footer says how it went
                     }
                     if self.lib_dirty {
                         theme::hud(ui, "UNSAVED CHANGES", tok::WARN);
@@ -2741,6 +2795,67 @@ mod tests {
         app.apply_import(import);
         assert_eq!(app.library.filaments[0].td_mm, own.td_mm + 1.0);
         assert_eq!(app.status.2, "1 added, 1 overwritten");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One frame with a close of the window requested, or not. Gives the commands to the window.
+    fn frame(ctx: &egui::Context, app: &mut App, close: bool) -> Vec<ViewportCommand> {
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 640.0));
+        let mut input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        if close {
+            input.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+        }
+        let mut out = ctx.run_ui(input, |ui| {
+            app.guard_close(ui.ctx());
+            app.ui(ui);
+        });
+        out.textures_delta.clear();
+        out.viewport_output.remove(&egui::ViewportId::ROOT).map(|v| v.commands).unwrap_or_default()
+    }
+
+    #[test]
+    fn unsaved_filaments_are_asked_about_before_quitting() {
+        let Ok(rs) = crate::screenshot::gpu() else { return };
+        let ctx = egui::Context::default();
+        let mut app = App::with_scenes(&ctx, rs, true, &[]);
+        let dir = std::env::temp_dir().join(format!("layerlens-quit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join("filaments.toml");
+        app.library_path = Some(file.clone());
+        let kept = |c: &[ViewportCommand]| c.contains(&ViewportCommand::CancelClose);
+
+        // Nothing changed: the window closes.
+        assert!(!kept(&frame(&ctx, &mut app, true)));
+        assert_eq!(app.quit, Quit::No);
+
+        app.lib_dirty = true;
+        assert!(kept(&frame(&ctx, &mut app, true)));
+        assert_eq!(app.quit, Quit::Asking(None));
+        // Asking again changes nothing, and nothing is written unasked.
+        assert!(kept(&frame(&ctx, &mut app, true)) && !file.exists());
+
+        app.answer_quit(&ctx, Answer::Cancel);
+        assert!(!frame(&ctx, &mut app, false).contains(&ViewportCommand::Close));
+        assert!(app.quit == Quit::No && app.lib_dirty && !file.exists());
+
+        // Without saving: the close it sends goes through, and nothing is written.
+        assert!(kept(&frame(&ctx, &mut app, true)));
+        app.answer_quit(&ctx, Answer::Discard);
+        assert!(frame(&ctx, &mut app, false).contains(&ViewportCommand::Close));
+        assert!(!kept(&frame(&ctx, &mut app, true)) && !file.exists());
+
+        // A save that fails keeps the app open and says why: the path is a folder.
+        app.quit = Quit::No;
+        app.library_path = Some(dir.clone());
+        assert!(kept(&frame(&ctx, &mut app, true)));
+        app.answer_quit(&ctx, Answer::Save);
+        assert!(matches!(&app.quit, Quit::Asking(Some(e)) if e.starts_with("Couldn't save the filament library")), "{:?}", app.quit);
+        assert!(!frame(&ctx, &mut app, false).contains(&ViewportCommand::Close) && app.lib_dirty);
+
+        app.library_path = Some(file.clone());
+        app.answer_quit(&ctx, Answer::Save);
+        assert!(frame(&ctx, &mut app, false).contains(&ViewportCommand::Close));
+        assert!(app.quit == Quit::Yes && !app.lib_dirty && file.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

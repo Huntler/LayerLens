@@ -32,7 +32,7 @@ layerlens inspect <file> [--plate N | --assembly] [--sim CONFIG.json] [--no-sim]
 layerlens optimize <project.3mf> --out better.gcode.3mf [--plate N] [--smooth PERCENT] [--strength PERCENT] [--time PERCENT] [--support PERCENT]
     [--settings outer_wall_speed,seam_position,...] [--tries N] [--seeds N] [--sim CONFIG.json]
     find slicer settings that print a plate better (needs Bambu Studio, which slices every version)
-layerlens screenshot [file] --out ui.png [--size WxH] [--page view|filaments|camera|simulation|calibrate|inspect|optimize] [--item N] [--step N] [--advanced] [--scale S] [--saving]
+layerlens screenshot [file] --out ui.png [--size WxH] [--page view|filaments|camera|simulation|calibrate|inspect|optimize] [--item N] [--step N] [--advanced] [--scale S] [--saving] [--quit]
     [--sim CONFIG.json] [--no-sim] [--assembly]
 
 --assembly shows all printed parts of a .gcode.3mf put together; --plate, --rotate, --max-layer and --resolution do not apply.
@@ -50,8 +50,19 @@ pub struct Args {
     pub flags: Vec<(String, Option<String>)>,
 }
 
-const SWITCHES: &[&str] =
-    &["--no-denoise", "--no-adaptive", "--backlit", "--no-reflections", "--json", "--advanced", "--no-dof", "--saving", "--no-sim", "--assembly"];
+const SWITCHES: &[&str] = &[
+    "--no-denoise",
+    "--no-adaptive",
+    "--backlit",
+    "--no-reflections",
+    "--json",
+    "--advanced",
+    "--no-dof",
+    "--saving",
+    "--no-sim",
+    "--assembly",
+    "--quit",
+];
 
 impl Args {
     pub fn parse(a: &[String]) -> Args {
@@ -972,6 +983,7 @@ pub fn screenshot(a: &[String]) -> i32 {
         saving: args.has("--saving"),
         assembly: args.has("--assembly"),
         item: args.get("--item").and_then(|s| s.parse().ok()).unwrap_or(0),
+        quit: args.has("--quit"),
         sim,
     };
     match crate::screenshot::take(file, &out, shot) {

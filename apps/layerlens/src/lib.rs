@@ -14,6 +14,7 @@ mod jobs;
 mod lens;
 mod load;
 mod optimize;
+mod quit;
 mod scenes;
 mod screenshot;
 mod sim;
@@ -116,6 +117,10 @@ struct GuiApp {
 impl eframe::App for GuiApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.app.ui(ui);
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.app.guard_close(ctx);
     }
 
     fn on_exit(&mut self) {
