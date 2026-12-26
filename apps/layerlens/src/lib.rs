@@ -18,10 +18,13 @@ mod scenes;
 mod screenshot;
 mod sim;
 mod simulator;
+mod startup;
 mod theme;
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 fn start_log() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
@@ -139,27 +142,29 @@ fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>, sim: sim::Sim) -> i32 {
     // A slow sample in the queue delays the next input, so queue as few frames as possible.
     wgpu_options.surface.desired_maximum_frame_latency = Some(1);
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Wgpu, wgpu_options, centered: true, ..Default::default() };
-    let result = eframe::run_native(
-        "LayerLens",
-        options,
-        Box::new(move |cc| {
-            let rs = cc.wgpu_render_state.clone().ok_or("the wgpu renderer is not available")?;
-            let mut app = app::App::with_scenes(&cc.egui_ctx, rs, false, &scene_dirs);
-            app.sim = sim;
-            if let Some(f) = app::camera_path() {
-                app.keep_camera(f);
-            }
-            if let Some(f) = file {
-                app.open(f, None);
-            }
-            Ok(Box::new(GuiApp { app }))
-        }),
-    );
-    match result {
-        Ok(()) => 0,
-        Err(e) => {
-            eprintln!("LayerLens couldn't start: {e}.");
-            2
+    let started = Arc::new(AtomicBool::new(false));
+    let running = started.clone();
+    let start: eframe::AppCreator = Box::new(move |cc| {
+        let rs = cc.wgpu_render_state.clone().ok_or("the wgpu renderer is not available")?;
+        let mut app = app::App::with_scenes(&cc.egui_ctx, rs, false, &scene_dirs);
+        app.sim = sim;
+        if let Some(f) = app::camera_path() {
+            app.keep_camera(f);
         }
-    }
+        if let Some(f) = file {
+            app.open(f, None);
+        }
+        running.store(true, Ordering::Relaxed);
+        Ok(Box::new(GuiApp { app }))
+    });
+    // A GPU that lacks something may only show while the pipelines are made, and that panics.
+    let result = catch_unwind(AssertUnwindSafe(|| eframe::run_native("LayerLens", options, start)));
+    let problem = match result {
+        Ok(Ok(())) => return 0,
+        Ok(Err(e)) => e.to_string(),
+        Err(panic) => jobs::panic_error(panic),
+    };
+    let title = if started.load(Ordering::Relaxed) { "LayerLens stopped" } else { "LayerLens couldn't start" };
+    startup::report(title, &problem);
+    2
 }

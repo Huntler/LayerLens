@@ -17,8 +17,8 @@ fn lock<T>(shared: &Mutex<Shared<T>>) -> MutexGuard<'_, Shared<T>> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// What a panic said, as the error of its job.
-fn panic_error(payload: Box<dyn std::any::Any + Send>) -> String {
+/// What a panic said, as an error for the user.
+pub fn panic_error(payload: Box<dyn std::any::Any + Send>) -> String {
     let text = payload.downcast_ref::<&str>().copied().or_else(|| payload.downcast_ref::<String>().map(String::as_str));
     let text = text.unwrap_or("no message").trim_end_matches('.');
     format!("LayerLens ran into an internal error ({text})")
