@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.0-rc.3
+
+LayerLens updates itself. Same engine as rc.2.
+
+rc.1 and rc.2 cannot update themselves, so install this version by hand once.
+
+### New
+
+- At the start LayerLens looks on GitHub for a newer version and asks before it downloads and installs it. It then restarts
+  with the print that was open.
+- The AppImage, the `.tar.gz`, the macOS app, the Windows installer and the `.zip` update themselves. Other installations get a
+  link to the download page.
+- Settings: switch off the look at the start, or CHECK NOW. ABOUT names the engine.
+
+### Known limits
+
+- Downloads are checked against the release's checksums, not against a signature.
+- Updating on Windows and macOS has not been tried on real machines.
+
 ## 0.1.0-rc.2
 
 A new user interface, made for people who print and do not want to learn a renderer first. Built with the same engine as rc.1.

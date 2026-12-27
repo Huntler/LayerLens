@@ -31,6 +31,7 @@ impl App {
             folder: folder.as_deref(),
             graphics: &graphics,
             stats: &stats,
+            update_status: &self.update.status,
         };
         for action in settings::show(ctx, &mut self.settings, model) {
             self.settings_action(action);
@@ -51,6 +52,7 @@ impl App {
             Action::ExportAll => self.ask(Purpose::ExportAll, Kind::Save, ("Filaments", &["toml"]), Some("filaments.toml".into())),
             Action::ResetCamera => self.reset_camera(),
             Action::ClearRecent => self.prefs.prefs.recent.clear(),
+            Action::CheckUpdates => self.check_for_updates(),
             Action::Close => self.settings_open = false,
         }
     }

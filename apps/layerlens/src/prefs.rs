@@ -49,6 +49,10 @@ pub struct Prefs {
     pub recent: Vec<PathBuf>,
     /// When the printer was last calibrated, in seconds since 1970.
     pub calibrated: Option<Stamp>,
+    /// LayerLens looks for a new version at the start.
+    pub updates: bool,
+    /// A version the user does not want to hear about at the start.
+    pub skipped_update: Option<String>,
     /// A calibration that is not finished.
     pub calibration: Option<Progress>,
 }
@@ -65,6 +69,8 @@ impl Default for Prefs {
             preview_samples: 256,
             recent: Vec::new(),
             calibrated: None,
+            updates: true,
+            skipped_update: None,
             calibration: None,
         }
     }
@@ -251,6 +257,8 @@ mod tests {
             preview_samples: 16,
             recent: vec![dir.join("one.gcode"), dir.join("two.gcode")],
             calibrated: Some(1_700_000_000),
+            updates: false,
+            skipped_update: Some("0.2.0".into()),
             calibration: Some(Progress { page: 3, chosen: BTreeMap::from([chosen("walls", 2), chosen("flow", 4)]) }),
         }
     }
@@ -281,6 +289,14 @@ mod tests {
         let prefs = Prefs { advanced: true, ..Prefs::default() };
         assert_eq!(Store::open(file).prefs, prefs);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_of_an_older_version_looks_for_updates() {
+        let older = "advanced = false\nwelcomed = true\nrecent = []\n[calibration]\npage = 1\n";
+        let prefs: Prefs = toml::from_str(older).expect("read");
+        assert!(prefs.updates && prefs.welcomed);
+        assert_eq!(prefs.skipped_update, None);
     }
 
     #[test]

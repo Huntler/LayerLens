@@ -24,6 +24,23 @@ For macOS first run `rustup target add aarch64-apple-darwin x86_64-apple-darwin`
 
 Started by hand on a branch, or by a push to a `release/…` branch, the workflow only builds; the packages are kept as workflow artifacts.
 
+## Updates
+
+The app updates itself from the GitHub releases. What it replaces depends on how it was installed:
+
+| Installation | Package it downloads | How it is replaced |
+|---|---|---|
+| AppImage | `LayerLens-V-x86_64.AppImage` | renamed over the old file, which keeps its name |
+| `.tar.gz`, unpacked | `layerlens-V-linux-x86_64.tar.gz` | copied over the folder |
+| `.tar.gz`, installed | the same | the new `install.sh` runs for the same prefix |
+| macOS app | `LayerLens-V-macos-universal.dmg` | the `.app` is swapped |
+| Windows installer | `LayerLens-V-windows-x86_64-setup.exe` | run silently into the same folder |
+| Windows `.zip` | `layerlens-V-windows-x86_64.zip` | copied over the folder |
+
+The names of these files, the folders inside the archives and `SHA256SUMS` are a contract with the updaters of the versions
+that are already out: do not rename them. So are `share/doc/layerlens` and `install.sh` (Linux) and `licenses\`,
+`layerlens.ico` and `unins000.exe` (Windows), which tell the installations apart. Releases are found by their `vX.Y.Z` tags.
+
 ## Installing on Linux
 
 - AppImage: `chmod +x LayerLens-*.AppImage` and run it. It needs FUSE; without it add `--appimage-extract-and-run`.

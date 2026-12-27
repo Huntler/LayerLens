@@ -13,6 +13,7 @@ mod photo;
 mod picture;
 mod preview;
 mod start;
+mod updates;
 
 use crate::assembly;
 use crate::camera::{Keeper, Kept};
@@ -41,6 +42,7 @@ use crate::sim::{self, Sim};
 use crate::simulator;
 use crate::theme::{self, Type, m, tok};
 use crate::tour::{Guide, Spot};
+use crate::update;
 use crate::welcome;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -236,6 +238,8 @@ pub struct App {
     /// The question at the first start.
     pub first: Option<welcome::First>,
     welcome: welcome::State,
+    /// Where an update of LayerLens stands.
+    pub update: update::State,
 }
 
 /// The library selection and marks after a click on row `i`. A plain click selects one row and clears the
@@ -409,6 +413,7 @@ impl App {
             ask_help: false,
             first: None,
             welcome: welcome::State::default(),
+            update: update::State::default(),
         }
     }
 
@@ -705,6 +710,7 @@ impl App {
         if let Some(j) = &self.optimize.job {
             j.stop(until);
         }
+        self.update.stop(until);
     }
 
     /// Writes the kept camera settings and the settings of the app if they changed.
@@ -1456,7 +1462,16 @@ impl App {
     /// system's and the window manager's all arrive here. Call it from `eframe::App::logic`, which also runs
     /// while the window is hidden.
     pub fn guard_close(&mut self, ctx: &egui::Context) {
-        if !ctx.input(|i| i.viewport().close_requested()) || !self.lib_dirty || self.quit == Quit::Yes {
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        // Half a new program must not be left behind.
+        if self.update.installing() {
+            self.update.close_after = true;
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            return;
+        }
+        if !self.lib_dirty || self.quit == Quit::Yes {
             return;
         }
         ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -1474,7 +1489,10 @@ impl App {
 
     fn answer_quit(&mut self, ctx: &egui::Context, answer: Answer) {
         self.quit = match answer {
-            Answer::Cancel => Quit::No,
+            Answer::Cancel => {
+                self.keep_running();
+                Quit::No
+            }
             Answer::Discard => Quit::Yes,
             Answer::Save => match self.save_library() {
                 Ok(()) => Quit::Yes,
@@ -1583,6 +1601,7 @@ impl App {
         settings::sync_zoom(ui.ctx(), &mut self.settings, &mut self.prefs.prefs);
         self.guide.begin_frame();
         self.poll_jobs();
+        self.poll_update(ui.ctx());
         self.reload_scenes(ui.ctx());
         self.input(ui.ctx());
         // A number box that went away with its tab can't report that it lost the focus.
@@ -1649,6 +1668,8 @@ impl App {
         if !self.is_mac && !maximized && !self.headless {
             self.resize_band(ui, screen);
         }
+        // Told before any of them closes, so that one key press never answers two questions.
+        let asking = self.first.is_some() || self.import.is_some() || self.notice.is_some() || self.settings_open || self.quit != Quit::No;
         // The import popup decides on the conflicts; it blocks everything behind it.
         if let Some(mut import) = self.import.take() {
             match filaments::popup(ui.ctx(), &self.library, &mut import) {
@@ -1665,6 +1686,7 @@ impl App {
         self.show_settings(ui.ctx());
         self.ask_first(ui.ctx());
         self.show_guide(ui.ctx());
+        self.show_update(ui.ctx(), asking);
         // Last, so it lies over every other popup.
         if let Quit::Asking(error) = &self.quit
             && let Some(answer) = quit::popup(ui.ctx(), error.as_deref())
@@ -1676,7 +1698,7 @@ impl App {
 
     /// A question is open that has to be answered first.
     fn blocked(&self) -> bool {
-        self.import.is_some() || self.notice.is_some() || self.first.is_some() || self.settings_open || self.quit != Quit::No
+        self.import.is_some() || self.notice.is_some() || self.first.is_some() || self.settings_open || self.quit != Quit::No || self.update.shows()
     }
 
     fn input(&mut self, ctx: &egui::Context) {
@@ -2009,5 +2031,32 @@ mod tests {
         assert!(frame(&ctx, &mut app, false).contains(&ViewportCommand::Close));
         assert!(app.quit == Quit::Yes && !app.lib_dirty && file.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cancelled_quit_drops_the_restart_of_an_update() {
+        let Ok(rs) = crate::screenshot::gpu() else { return };
+        let ctx = egui::Context::default();
+        let mut app = App::with_scenes(&ctx, rs, true, &[]);
+        app.check_for_updates();
+        assert!(app.update.status.is_empty(), "no look without a window");
+
+        // Nothing unsaved: the window closes and the new version starts.
+        app.update.installed_for_test();
+        assert!(frame(&ctx, &mut app, false).contains(&ViewportCommand::Close));
+        assert!(!frame(&ctx, &mut app, true).contains(&ViewportCommand::CancelClose));
+        assert!(app.take_restart().is_some());
+
+        // Unsaved filaments are asked about; CANCEL keeps the app open, and a later close restarts nothing.
+        app.lib_dirty = true;
+        app.update.installed_for_test();
+        frame(&ctx, &mut app, false);
+        assert!(frame(&ctx, &mut app, true).contains(&ViewportCommand::CancelClose));
+        app.answer_quit(&ctx, Answer::Cancel);
+        assert_eq!(app.status.1, "UPDATE INSTALLED");
+        assert!(!frame(&ctx, &mut app, false).contains(&ViewportCommand::Close));
+        frame(&ctx, &mut app, true);
+        app.answer_quit(&ctx, Answer::Discard);
+        assert!(app.take_restart().is_none());
     }
 }
