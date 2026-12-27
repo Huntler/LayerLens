@@ -21,6 +21,8 @@ mod prefs;
 mod quit;
 mod scenes;
 mod screenshot;
+#[allow(dead_code)]
+mod settings;
 mod sim;
 mod simulator;
 mod startup;
