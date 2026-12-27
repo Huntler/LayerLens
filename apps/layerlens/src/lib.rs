@@ -25,6 +25,7 @@ mod simulator;
 mod startup;
 mod theme;
 mod tour;
+mod tours;
 mod welcome;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};

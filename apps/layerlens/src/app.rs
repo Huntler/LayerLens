@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 mod chrome;
+mod guide;
 mod library;
+mod options;
 mod photo;
 mod picture;
 mod preview;
@@ -33,6 +35,7 @@ use crate::jobs::Job;
 use crate::optimize;
 use crate::prefs::Store;
 use crate::quit::{self, Answer, Quit};
+use crate::settings;
 use crate::sim::{self, Sim};
 use crate::simulator;
 use crate::theme::{self, Type, m, tok};
@@ -225,6 +228,7 @@ pub struct App {
     pub guide: Guide,
     /// The settings window is open.
     pub settings_open: bool,
+    settings: settings::State,
     /// The tutorial of this page was asked for.
     pub ask_help: bool,
     /// The question at the first start.
@@ -398,6 +402,7 @@ impl App {
             dialogs: Dialogs::default(),
             guide: Guide::default(),
             settings_open: false,
+            settings: settings::State::default(),
             ask_help: false,
             first: None,
             welcome: welcome::State::default(),
@@ -1007,7 +1012,8 @@ impl App {
             Purpose::SaveImage => self.start_export(path),
             Purpose::SaveScene => self.write_scene(path),
             Purpose::Import => self.import_filaments(&files),
-            Purpose::Export => self.write_filaments(&path),
+            Purpose::Export => self.write_filaments(self.chosen_filaments(), &path),
+            Purpose::ExportAll => self.write_filaments(self.library.filaments.clone(), &path),
             Purpose::Project => self.read_project(&path),
             Purpose::SaveProject => self.write_project(path),
         }
@@ -1498,8 +1504,8 @@ impl App {
         self.ask(Purpose::Export, Kind::Save, ("Filaments", &["toml"]), Some(format!("{name}.toml")));
     }
 
-    fn write_filaments(&mut self, path: &std::path::Path) {
-        let saved = Library { filaments: self.chosen_filaments() }.save(path);
+    fn write_filaments(&mut self, filaments: Vec<Filament>, path: &std::path::Path) {
+        let saved = Library { filaments }.save(path);
         match saved {
             Ok(()) => self.status = (StatusKind::Ready, "EXPORTED".into(), path.display().to_string()),
             Err(e) => self.error("ERROR", format!("Couldn't export the filaments: {e}.")),
@@ -1570,6 +1576,7 @@ impl App {
 
     /// One frame of UI. `maximized` reports the window state (for the chrome).
     pub fn ui(&mut self, ui: &mut Ui) {
+        settings::sync_zoom(ui.ctx(), &mut self.settings, &mut self.prefs.prefs);
         self.guide.begin_frame();
         self.poll_jobs();
         self.reload_scenes(ui.ctx());
@@ -1651,7 +1658,9 @@ impl App {
         {
             self.notice = None;
         }
+        self.show_settings(ui.ctx());
         self.ask_first(ui.ctx());
+        self.show_guide(ui.ctx());
         // Last, so it lies over every other popup.
         if let Quit::Asking(error) = &self.quit
             && let Some(answer) = quit::popup(ui.ctx(), error.as_deref())

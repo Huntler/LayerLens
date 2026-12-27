@@ -15,6 +15,8 @@ pub enum Purpose {
     SaveScene,
     Import,
     Export,
+    /// The whole filament library.
+    ExportAll,
     Project,
     SaveProject,
 }
