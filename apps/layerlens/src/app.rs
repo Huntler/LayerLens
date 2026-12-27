@@ -26,7 +26,7 @@ use layerlens_optics::{self as optics, Filament, Library, Surface};
 use layerlens_render::live::Live;
 use layerlens_render::{self as render, Camera, Catalog, Light, Looks, Scene, Setting, SettingDef, View};
 use layerlens_simulate::Laying;
-use layerlens_simulate::config::{Method, SimConfig};
+use layerlens_simulate::config::Method;
 use layerlens_voxel::{self as voxel, Resolution, Volume};
 
 use crate::calibrate::Wizard;
@@ -117,14 +117,13 @@ pub struct Loaded {
     rotation_z: f32,
     volume: Arc<Volume>,
     scene: Scene,
-    inspection: Option<Arc<Inspection>>,
+    /// The scene is an empty plate that the simulation fills.
+    grows: bool,
     filaments: Vec<Filament>,
     lens: Option<LensScene>,
     lens_path: Option<PathBuf>,
     setting: Setting,
     resolution: Resolution,
-    /// The simulation the scene was built with.
-    sim: Option<SimConfig>,
     /// The simulation a `.lens` scene asks for.
     lens_sim: Option<Sim>,
     assembly: Option<Arc<gcode::Assembly>>,
@@ -467,22 +466,12 @@ impl App {
             let bopts = voxel::BuildOptions { core_depth_mm: 3.0 * max_td, ..Default::default() };
             let volume = voxel::build_with(&paths, res, &render::budget(&device), &bopts, progress, cancel).map_err(|e| e.to_string())?;
             let volume = Arc::new(volume);
-            // The slow method shows the print while it grows: open with an empty plate, `finish_load` starts it.
+            // `finish_load` starts the simulation. The slow method shows the print while it grows, from an empty plate;
+            // the quick one has the sliced print to look at until it is done.
             let grows = sim.as_ref().is_some_and(|c| c.method == Method::Process);
-            let sim = if grows { None } else { sim };
-            let inspection = match &sim {
-                Some(c) => {
-                    let mut print = sim::print(&base_paths, c, rotation_z, progress, cancel)?;
-                    Some(Arc::new(inspect::look_over(&mut print, &layerlens_beads::nominal(&paths), progress, cancel)?))
-                }
-                None => None,
-            };
             progress.report("UPLOADING", 0.0);
             let target = sim::Target { device: &device, queue: &queue, filaments: &filaments, setting: setting.clone() };
-            let scene = match &inspection {
-                Some(found) => target.inspected(volume.clone(), found),
-                None => target.scene(volume.clone(), grows.then(Default::default).as_ref(), cancel)?,
-            };
+            let scene = target.scene(volume.clone(), grows.then(Default::default).as_ref(), cancel)?;
             let is_lens = l.scene.is_some();
             let improvable = layerlens_optimize::Project::read(l.source.clone()).is_ok();
             let time = crate::load::slicer_time(&l.source, l.plate);
@@ -498,13 +487,12 @@ impl App {
                 rotation_z,
                 volume,
                 scene,
-                inspection,
+                grows,
                 filaments,
                 lens: l.scene,
                 lens_path: if is_lens { Some(path.clone()) } else { None },
                 setting,
                 resolution: res,
-                sim,
                 lens_sim,
                 features,
                 improvable,
@@ -580,7 +568,7 @@ impl App {
             rotation_z: l.rotation_z,
             volume: l.volume,
             scene: l.scene,
-            inspection: l.inspection,
+            inspection: None,
             lens_path: l.lens_path,
             assembly: l.assembly,
             features: l.features,
@@ -595,8 +583,9 @@ impl App {
             self.sim = sim;
             self.sim_edit = None;
         }
-        if l.sim != self.sim.active() {
-            self.rebuild_volume(); // the simulation was changed while the file loaded
+        // Also when the simulation was switched off while the file loaded: then the plate is still empty.
+        if self.sim.active().is_some() || l.grows {
+            self.rebuild_volume();
         }
         if let Some(s) = &l.lens {
             self.assembly.shown = s.source.assembly == Some(true) && self.doc.as_ref().is_some_and(|d| d.assembly.is_some());

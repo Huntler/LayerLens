@@ -303,6 +303,9 @@ fn start(ui: &mut Ui, state: &mut State, open: bool) -> Option<Action> {
     if state.keys.is_empty() {
         text(ui, "Nothing may change. Switch a setting on in the advanced mode.", tok::WARN);
     }
+    if installed == Some(true) && state.other.is_none() && !open {
+        text(ui, "Choose a project first.", tok::WARN);
+    }
     let ready = installed == Some(true) && (state.other.is_some() || open) && !state.keys.is_empty();
     let button = theme::button(ui, "FIND BETTER SETTINGS", true, ready, ui.available_width());
     state.spot_at(ui, Spot::Optimize, button.rect);

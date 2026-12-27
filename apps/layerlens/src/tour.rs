@@ -467,6 +467,7 @@ fn head(ui: &mut Ui, count: &str) -> Act {
     let size = Vec2::splat(22.0);
     let cross = Rect::from_min_size(Pos2::new(rect.max.x - size.x, rect.min.y), size);
     let resp = ui.interact(cross, ui.scope_id().with("close"), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close this tutorial"));
     theme::draw_icon(ui, cross, Icon::Close, if resp.hovered() { tok::INK_STRONG } else { tok::MUTED });
     if resp.on_hover_text("Close this tutorial").on_hover_cursor(CursorIcon::PointingHand).clicked() { Act::Close } else { Act::Stay }
 }
@@ -499,6 +500,7 @@ fn never(ui: &mut Ui) -> Act {
     let size = theme::text_size(ui, NEVER, Type::Body);
     let (rect, _) = ui.allocate_exact_size(size + Vec2::new(8.0, 6.0), Sense::hover());
     let resp = ui.interact(rect, ui.scope_id().with("never"), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, NEVER));
     let mut job = theme::job(NEVER, Type::Body, if resp.hovered() { tok::INK } else { tok::MUTED });
     if resp.hovered() {
         job.sections[0].format.underline = Stroke::new(1.0, tok::MUTED);

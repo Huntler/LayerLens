@@ -16,7 +16,8 @@ A new user interface, made for people who print and do not want to learn a rende
 - AS SLICED and AS PRINTED above the picture switch the simulation.
 - The calibration remembers where you stopped, and CHECK says whether the printer is calibrated.
 - The print time is the one the slicer wrote into the file.
-- File dialogs no longer stop the window.
+- File dialogs no longer stop the window, and the quick simulation shows the sliced print until it is done.
+- `layerlens screenshot --script` clicks through the app, for tests.
 
 ### Where things went
 
@@ -28,7 +29,7 @@ A new user interface, made for people who print and do not want to learn a rende
 | INSPECT | CHECK |
 | OPTIMIZE | IMPROVE |
 | FILAMENTS | MANAGE FILAMENTS on PREVIEW, or the settings |
-| RESOLUTION, memory budget, fast preview | settings, PICTURE |
+| RESOLUTION (DRAFT, STANDARD, HERO), memory budget, fast preview | settings, PICTURE (FAST, NORMAL, FINE) |
 | ADVANCED of a section | advanced mode |
 
 `layerlens screenshot --page` takes the new names; the old ones still work.

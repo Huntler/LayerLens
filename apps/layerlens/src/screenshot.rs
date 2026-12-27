@@ -736,6 +736,51 @@ mod tests {
         assert!(stage.app.notice.is_none());
     }
 
+    /// The first start asks, then shows around, and the next start does neither again.
+    #[test]
+    fn the_first_start_leads_to_a_print() {
+        let file = std::env::temp_dir().join(format!("layerlens-first-{}.toml", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let start = || {
+            let shot = Shot {
+                size: [1440, 900],
+                page: Page::Preview,
+                calibrating: false,
+                step: 0,
+                advanced: false,
+                settings: Some(file.clone()),
+                scale: 1.0,
+                saving: false,
+                assembly: false,
+                item: 0,
+                quit: false,
+                sim: Sim::default(),
+            };
+            let stage = Stage::new(None, shot, true).ok()?;
+            stage.ctx.enable_accesskit();
+            Some(stage)
+        };
+        let run = |stage: &mut Stage, lines: &[&str]| {
+            for line in lines {
+                let step = parse(line).expect(line).expect("a step");
+                stage.step(&step, Path::new(".")).expect(line);
+            }
+        };
+        let Some(mut stage) = start() else { return };
+        run(&mut stage, &["expect Welcome to LayerLens", "click Advanced", "click START", "wait 0.2", "expect Open your print"]);
+        run(&mut stage, &["click NEXT", "expect No file at hand?", "key Escape", "wait 0.2", "reject No file at hand?"]);
+        run(&mut stage, &["click Look at a sample", "settle 20", "expect Your print", "key Escape", "wait 0.2", "reject Your print"]);
+        assert!(stage.app.doc.is_some() && stage.app.advanced());
+        run(&mut stage, &["key F1", "wait 0.2", "expect Your print", "click Don't show tutorials"]);
+        stage.app.close();
+
+        let Some(mut stage) = start() else { return };
+        run(&mut stage, &["wait 0.2", "reject Welcome to LayerLens", "reject Open your print"]);
+        let p = &stage.app.prefs.prefs;
+        assert!(p.advanced && p.welcomed && !p.tips && p.recent.is_empty(), "{p:?}");
+        let _ = std::fs::remove_file(&file);
+    }
+
     #[test]
     fn plates_and_assembly_switch() {
         let Ok(rs) = gpu() else { return };
