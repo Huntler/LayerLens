@@ -99,6 +99,8 @@ pub struct Doc {
     pub features: u16,
     /// It holds the model, so that it can be sliced with other settings.
     pub improvable: bool,
+    /// The print time in seconds, as the slicer says.
+    pub time: Option<f64>,
 }
 
 pub struct Loaded {
@@ -124,6 +126,7 @@ pub struct Loaded {
     assembly: Option<Arc<gcode::Assembly>>,
     features: u16,
     improvable: bool,
+    time: Option<f64>,
 }
 
 /// A rebuilt volume: the rotated toolpaths, their rotation in degrees, the volume, its scene and what is wrong with the print.
@@ -473,6 +476,7 @@ impl App {
             };
             let is_lens = l.scene.is_some();
             let improvable = layerlens_optimize::Project::read(l.source.clone()).is_ok();
+            let time = crate::load::slicer_time(&l.source, l.plate);
             let segments = base_paths.layers.iter().flat_map(|l| &l.segments);
             let features = segments.fold(0u16, |bits, s| bits | 1 << s.feature as u16);
             Ok(Loaded {
@@ -495,6 +499,7 @@ impl App {
                 lens_sim,
                 features,
                 improvable,
+                time,
                 assembly: l.assembly,
             })
         };
@@ -570,6 +575,7 @@ impl App {
             assembly: l.assembly,
             features: l.features,
             improvable: l.improvable,
+            time: l.time,
         });
         self.push_setting(); // the scene was changed while the file loaded
         self.keeper.paused = l.lens.is_some();

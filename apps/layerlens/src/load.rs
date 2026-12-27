@@ -89,3 +89,48 @@ pub fn load_bytes(
     let paths = gcode::read_bytes(&bytes, opts, progress, cancel)?;
     Ok(Loaded { paths, scene: None, source: bytes, source_name: name.to_string(), plates: Vec::new(), plate: None, assembly: None })
 }
+
+/// The print time the slicer wrote into the file, in seconds.
+pub fn slicer_time(source: &[u8], plate: Option<u32>) -> Option<f64> {
+    let plate = if source.starts_with(b"PK") { Some(gcode::plate_bytes_3mf(source, plate.unwrap_or(1)).ok()?) } else { None };
+    let text = plate.as_deref().unwrap_or(source);
+    // It stands at the top or, after the moves, near the end.
+    let (top, end) = (&text[..text.len().min(1 << 16)], &text[text.len().saturating_sub(1 << 19)..]);
+    [top, end].into_iter().find_map(|part| time_in(&String::from_utf8_lossy(part)))
+}
+
+fn time_in(text: &str) -> Option<f64> {
+    let after = |key: &str| text.split_once(key).map(|(_, rest)| rest.lines().next().unwrap_or_default());
+    // Bambu Studio and OrcaSlicer, PrusaSlicer, Cura.
+    let words = after("total estimated time:").or_else(|| after("estimated printing time (normal mode) ="));
+    let seconds = match words {
+        Some(words) => words.split_whitespace().map_while(span).sum(),
+        None => after("\n;TIME:").or_else(|| text.strip_prefix(";TIME:")?.lines().next())?.trim().parse().ok()?,
+    };
+    (seconds > 0.0).then_some(seconds)
+}
+
+/// "27m" in seconds.
+fn span(word: &str) -> Option<f64> {
+    let word = word.trim_end_matches(';');
+    let n: f64 = word.get(..word.len().checked_sub(1)?)?.parse().ok()?;
+    let unit = [('d', 86_400.0), ('h', 3600.0), ('m', 60.0), ('s', 1.0)].into_iter().find(|(u, _)| word.ends_with(*u))?;
+    Some(n * unit.1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_slicers_time_is_found() {
+        assert_eq!(time_in("; model printing time: 21m 35s; total estimated time: 27m 48s\nG1"), Some(1668.0));
+        assert_eq!(time_in("G1\n; estimated printing time (normal mode) = 1d 2h 3m 4s\n"), Some(93_784.0));
+        assert_eq!(time_in(";FLAVOR:Marlin\n;TIME:6666\n"), Some(6666.0));
+        assert_eq!(time_in(";TIME:12.5\n"), Some(12.5));
+        for none in ["", "G1 X1", "; total estimated time: soon", ";TIME:x", ";TIME:0"] {
+            assert_eq!(time_in(none), None, "{none}");
+        }
+        assert_eq!(slicer_time(include_bytes!("../../../assets/samples/benchy-medium.gcode.3mf"), Some(1)), Some(1668.0));
+    }
+}

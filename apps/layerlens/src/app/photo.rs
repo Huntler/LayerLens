@@ -22,7 +22,9 @@ impl App {
 
     fn sec_scene(&mut self, ui: &mut Ui) {
         let start = ui.cursor().min;
-        self.section_head(ui, 2, "SCENE", false);
+        ui.add_space(18.0);
+        theme::eyebrow(ui, "SCENE");
+        ui.add_space(12.0);
         // Cells for up to four, a dropdown beyond that.
         let defs: Vec<std::sync::Arc<SettingDef>> = self.catalog.all().to_vec();
         let sel = defs.iter().position(|d| d.id == self.setting.id());
@@ -51,13 +53,14 @@ impl App {
         let start = ui.cursor().min;
         let d = *self.setting.defaults().options();
         let open = self.section_head(ui, 4, "LIGHT", self.light_tuned());
-        theme::text(ui, "Hold Shift and drag in the picture to move the light.", tok::MUTED);
-        if self.advanced() {
-            let dl = Light::default();
-            for (label, v, usual) in [("AZIMUTH", self.light.azimuth_deg, dl.azimuth_deg), ("ELEVATION", self.light.elevation_deg, dl.elevation_deg)]
-            {
-                theme::readout(ui, label, &format!("{v:.0}°"), if (v - usual).abs() > 0.5 { tok::ACCENT_INK } else { tok::INK });
-            }
+        theme::text(ui, "Shift-drag in the picture moves it too.", tok::MUTED);
+        let usual = Light::default();
+        let l = &mut self.light;
+        theme::param_row(ui, "DIRECTION", &format!("{:.0}°", l.azimuth_deg), (l.azimuth_deg - usual.azimuth_deg).abs() > 0.5);
+        theme::slider(ui, "light_azimuth", &mut l.azimuth_deg, 0.0..=360.0, usual.azimuth_deg, 1.0);
+        theme::param_row(ui, "LIGHT HEIGHT", &format!("{:.0}°", l.elevation_deg), (l.elevation_deg - usual.elevation_deg).abs() > 0.5);
+        if theme::slider(ui, "light_elevation", &mut l.elevation_deg, 5.0..=90.0, usual.elevation_deg, 1.0).changed() {
+            *l = l.clamped();
         }
         if open {
             let s = self.setting.options_mut();

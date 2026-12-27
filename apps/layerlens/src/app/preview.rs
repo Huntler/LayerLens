@@ -41,10 +41,11 @@ impl App {
         let Some(doc) = &self.doc else { return };
         let r = &doc.paths.report;
         let (name, flavour, warnings) = (doc.name.clone(), r.flavour.label(), r.warnings.clone());
-        let (time, height, layers) = (r.time_s, doc.paths.model_bounds.size()[2], doc.paths.layers.len());
+        let (time, height, layers) = (doc.time.unwrap_or(r.time_s), doc.paths.model_bounds.size()[2], doc.paths.layers.len());
+        let hint = if doc.time.is_some() { "As the slicer says" } else { "Estimated from the speeds in the file" };
         theme::readout(ui, "FILE", &name, tok::INK).on_hover_text(&name);
         if time > 0.0 {
-            theme::readout(ui, "PRINT TIME", &duration(time), tok::INK).on_hover_text("Estimated from the speeds in the file");
+            theme::readout(ui, "PRINT TIME", &duration(time), tok::INK).on_hover_text(hint);
         }
         theme::readout(ui, "HEIGHT", &format!("{height:.1} MM · {layers} LAYERS"), tok::INK);
         if self.advanced() {
