@@ -95,7 +95,7 @@ layerlens --help                                           # everything else
 
 ## Build from source
 
-Needs stable Rust 1.92 or later and the engine next to this folder:
+Needs stable Rust 1.92 or later, [Git LFS](https://git-lfs.com) and the engine next to this folder:
 
 ```sh
 git clone https://github.com/Huntler/layerlens-engine

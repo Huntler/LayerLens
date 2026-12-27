@@ -19,4 +19,5 @@ runs:
         repository: Huntler/layerlens-engine
         ref: ${{ steps.rev.outputs.rev }}
         path: layerlens-engine
+        lfs: true
         persist-credentials: false
