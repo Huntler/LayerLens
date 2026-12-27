@@ -110,7 +110,7 @@ const GROUPS: &[(&str, &[Row])] = &[
             ("fluid.face", "Wide: lines pressed flatter"),
             ("fluid.melt_zone_mm", "Empty: from the file"),
             ("fluid.cells", "More: finer but much slower"),
-            ("printer.z_stiffness_n_mm", "Low: rides up on too much"),
+            ("printer.z_stiffness_n_mm", "Low: nozzle rides up"),
             ("printer.feeds", "Less: the feeder slips"),
         ],
     ),
