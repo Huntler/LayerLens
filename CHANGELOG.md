@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.1.0-rc.2
+
+A new user interface, made for people who print and do not want to learn a renderer first. Built with the same engine as rc.1.
+
+### New
+
+- Pages in the order of the work: PREVIEW, CHECK, IMPROVE, PHOTO, and MY PRINTER beside them.
+- A simple mode with the usual options and an advanced mode with all of them. MORE OPTIONS switches between them.
+- Tutorials: short tips beside the buttons at the first visit of a page. Each one can be closed, all of them turned off, and
+  `F1` or `?` shows them again.
+- A question at the first start (simple or advanced, kind of printer), and a start page with samples and the files opened last.
+- A settings window (gear at the top right, Ctrl/⌘ + comma): mode, text size, tutorials, detail, picture quality, simulation,
+  filaments, all keys, and facts about the computer and the print.
+- AS SLICED and AS PRINTED above the picture switch the simulation.
+- The calibration remembers where you stopped, and CHECK says whether the printer is calibrated.
+- The print time is the one the slicer wrote into the file.
+- File dialogs no longer stop the window.
+
+### Where things went
+
+| rc.1 | rc.2 |
+|---|---|
+| VIEW | PREVIEW; scene and light on PHOTO |
+| CAMERA | PHOTO |
+| SIMULATION, CALIBRATE | MY PRINTER; its switch is AS PRINTED above the picture |
+| INSPECT | CHECK |
+| OPTIMIZE | IMPROVE |
+| FILAMENTS | MANAGE FILAMENTS on PREVIEW, or the settings |
+| RESOLUTION, memory budget, fast preview | settings, PICTURE |
+| ADVANCED of a section | advanced mode |
+
+`layerlens screenshot --page` takes the new names; the old ones still work.
+
 ## 0.1.0-rc.1
 
 First release candidate. Built with [layerlens-engine](https://github.com/Huntler/layerlens-engine) v0.1.0-rc.1

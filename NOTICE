@@ -15,4 +15,6 @@ The pictures in assets/calibration/ are renders of "Ultimate 3D Printer Test Pla
 test" by majda107 (https://www.thingiverse.com/thing:2656594). Both models are licensed under CC BY
 (https://creativecommons.org/licenses/by/4.0/). The models were sliced, and the pictures show simulated prints of them.
 
+assets/samples/benchy-medium.gcode.3mf is G-code sliced from 3DBenchy by Creative Tools (https://www.3dbenchy.com), in the public domain.
+
 The binary also contains LayerLens Engine and EB Garamond, see NOTICE in the layerlens-engine repository.
