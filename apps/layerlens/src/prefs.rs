@@ -43,7 +43,7 @@ pub struct Prefs {
     pub seen: BTreeSet<String>,
     /// How finely prints are built: "draft", "standard", "hero" or a size in mm like "0.15".
     pub detail: String,
-    /// How many samples the picture gets while one works.
+    /// How many samples the picture takes while you work: 16 is quick, 64 balanced, 256 the best.
     pub preview_samples: u32,
     /// The last files, the newest first.
     pub recent: Vec<PathBuf>,
@@ -113,7 +113,7 @@ pub struct Store {
     pub prefs: Prefs,
     /// The settings at the last write, to notice a change.
     saved: Prefs,
-    /// There was no file yet.
+    /// There was no file yet when it was opened.
     fresh: bool,
 }
 
@@ -133,9 +133,12 @@ impl Store {
         Store { file: Some(file), prefs: prefs.clone(), saved: prefs, fresh }
     }
 
-    /// There was no file when it was opened: the first start of this version.
-    pub fn fresh(&self) -> bool {
-        self.fresh
+    /// Takes over the FAST PREVIEW switch that `camera.toml` of an older version kept: on means 16 samples. Only
+    /// the first time, while there is no settings file yet.
+    pub fn adopt_fast_preview(&mut self, fast: Option<bool>) {
+        if std::mem::take(&mut self.fresh) && fast == Some(true) {
+            self.prefs.preview_samples = 16;
+        }
     }
 
     /// Writes the file when the settings changed since the last write.
@@ -245,7 +248,7 @@ mod tests {
             welcomed: true,
             seen: BTreeSet::from([seen("tips"), seen("welcome")]),
             detail: "0.15".into(),
-            preview_samples: 64,
+            preview_samples: 16,
             recent: vec![dir.join("one.gcode"), dir.join("two.gcode")],
             calibrated: Some(1_700_000_000),
             calibration: Some(Progress { page: 3, chosen: BTreeMap::from([chosen("walls", 2), chosen("flow", 4)]) }),
@@ -304,6 +307,23 @@ mod tests {
         assert!(!Store::open(file.clone()).prefs.tips);
         assert_eq!(std::fs::read_to_string(&kept).expect("still there"), broken);
         assert!(!dir.join("settings.toml.tmp").exists(), "the temporary file was renamed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_old_fast_preview_is_taken_over_once() {
+        let dir = folder("fast");
+        let file = dir.join("settings.toml");
+        let mut store = Store::open(file.clone());
+        assert_eq!(store.prefs.preview_samples, 256);
+        store.adopt_fast_preview(Some(true));
+        assert_eq!(store.prefs.preview_samples, 16);
+        store.save().expect("written");
+        // The file is there now, so the old switch counts no more.
+        let mut again = Store::open(file);
+        again.prefs.preview_samples = 64;
+        again.adopt_fast_preview(Some(true));
+        assert_eq!(again.prefs.preview_samples, 64);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -681,9 +681,7 @@ impl App {
         self.keeper = Keeper::open(file);
         if let Some(k) = self.keeper.kept.clone() {
             // Older versions had a switch for it.
-            if k.fast_preview == Some(true) && self.prefs.fresh() {
-                self.prefs.prefs.preview_samples = 16;
-            }
+            self.prefs.adopt_fast_preview(k.fast_preview);
             self.apply_kept(&k);
         }
         self.keeper.start_from(self.camera_settings());
