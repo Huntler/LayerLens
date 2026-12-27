@@ -226,6 +226,8 @@ pub struct App {
     /// The settings of the app itself.
     pub prefs: Store,
     dialogs: Dialogs,
+    /// The dialog that would be open if there were a screen.
+    asked: Option<Purpose>,
     pub guide: Guide,
     /// The settings window is open.
     pub settings_open: bool,
@@ -401,6 +403,7 @@ impl App {
             import: None,
             prefs: Store::default(),
             dialogs: Dialogs::default(),
+            asked: None,
             guide: Guide::default(),
             settings_open: false,
             settings: settings::State::default(),
@@ -996,6 +999,7 @@ impl App {
     /// Opens a file dialog; [`App::answer_dialog`] goes on when it is answered.
     fn ask(&mut self, purpose: Purpose, kind: Kind, filter: (&'static str, &'static [&'static str]), name: Option<String>) {
         if self.headless {
+            self.asked = Some(purpose);
             return;
         }
         let mut filters = vec![filter];
@@ -1003,6 +1007,13 @@ impl App {
             filters.push(("All files", &["*"]));
         }
         self.dialogs.ask(Ask { purpose, kind, filters, name }, self.repaint.clone());
+    }
+
+    /// Chooses a file where there is no dialog: for the scripts.
+    pub fn answer(&mut self, path: PathBuf) -> Result<(), String> {
+        let purpose = self.asked.take().ok_or("no file dialog was asked for")?;
+        self.answer_dialog(purpose, vec![path]);
+        Ok(())
     }
 
     /// Goes on with the files chosen in a dialog.
@@ -1044,7 +1055,7 @@ impl App {
 
     fn save_image(&mut self) {
         let Some(doc) = &self.doc else { return };
-        if self.headless || self.export.is_some() {
+        if self.export.is_some() {
             return;
         }
         let stem = doc.name.trim_end_matches(".gcode.3mf").trim_end_matches(".gcode").trim_end_matches(".lens");
@@ -1131,9 +1142,6 @@ impl App {
     }
 
     fn save_scene(&mut self, save_as: bool) {
-        if self.headless {
-            return;
-        }
         let Some(doc) = &self.doc else { return };
         if let (Some(p), false) = (&doc.lens_path, save_as) {
             return self.write_scene(p.clone());
@@ -1481,9 +1489,6 @@ impl App {
 
     /// Exports the chosen filaments to a TOML file, the same format as the library file.
     fn export_library(&mut self) {
-        if self.headless {
-            return;
-        }
         let chosen = self.chosen_filaments();
         let name = match chosen.as_slice() {
             [f] if !f.name.trim().is_empty() => f.name.trim().replace(['/', '\\', ':'], "-"),
