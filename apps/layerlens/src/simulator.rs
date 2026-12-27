@@ -105,6 +105,14 @@ const GROUPS: &[(&str, &[Row])] = &[
         ],
     ),
     (
+        "MELT",
+        &[
+            ("fluid.face", "Wide: lines pressed flatter"),
+            ("fluid.melt_zone_mm", "Empty: from the file"),
+            ("fluid.cells", "More: finer but much slower"),
+        ],
+    ),
+    (
         "LAYERS",
         &[
             ("printer.z_wobble_mm", "Banding on tall walls"),
@@ -313,7 +321,7 @@ fn simple(ui: &mut Ui, p: &mut Panel) -> bool {
     section(ui, "PRINTER TYPE");
     let mut done = printer_type(ui, &mut config.printer.kinematics);
     section(ui, "METHOD");
-    done |= method(ui, config, ["ACCURATE", "QUICK"]);
+    done |= method(ui, config, ["ACCURATE", "BALANCED", "QUICK"]);
     section(ui, "HOW STRONG ARE THE FLAWS");
     for (name, path) in FLAWS {
         done |= flaw(ui, name, path, config);
@@ -342,9 +350,9 @@ pub fn printer_type(ui: &mut Ui, kind: &mut Option<Kinematics>) -> bool {
     std::mem::replace(kind, kinds[i]) != kinds[i]
 }
 
-/// The two ways to simulate, under the given names.
-fn method(ui: &mut Ui, config: &mut SimConfig, names: [&str; 2]) -> bool {
-    let all = [Method::Process, Method::Fast];
+/// The three ways to simulate, under the given names.
+fn method(ui: &mut Ui, config: &mut SimConfig, names: [&str; 3]) -> bool {
+    let all = [Method::Fluid, Method::Process, Method::Fast];
     let clicked = theme::cells(ui, &names, all.iter().position(|m| *m == config.method), true).map(|i| all[i]);
     let changed = clicked.is_some_and(|m| m != config.method);
     config.method = clicked.unwrap_or(config.method);
@@ -534,6 +542,7 @@ fn unset(config: &mut SimConfig, path: &str) {
         "printer.chamber_c" => config.printer.chamber_c = None,
         "printer.nozzle_c" => config.printer.nozzle_c = None,
         "printer.advance_curve" => config.printer.advance_curve = None,
+        "fluid.melt_zone_mm" => config.fluid.melt_zone_mm = None,
         "printer.acceleration" => config.printer.acceleration = None,
         "printer.corner_velocity" => config.printer.corner_velocity = None,
         _ => {}
@@ -554,7 +563,7 @@ fn choice(ui: &mut Ui, path: &str, note: &str, config: &mut SimConfig) -> bool {
     let Some(c) = SimConfig::choices().iter().find(|c| c.path == path) else { return false };
     heading(ui, c.label, note, c.help, 0.0);
     let changed = match path {
-        "method" => method(ui, config, ["PROCESS", "FAST"]),
+        "method" => method(ui, config, ["FLUID", "PROCESS", "FAST"]),
         "printer.input_shaper.type" => {
             let kinds = [ShaperType::None, ShaperType::Zv, ShaperType::Mzv];
             let kind = &mut config.printer.input_shaper.kind;
