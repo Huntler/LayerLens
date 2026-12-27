@@ -250,7 +250,7 @@ pub fn text_button(ui: &mut Ui, text: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(size + Vec2::new(0.0, 12.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
     let hot = resp.hovered() || resp.has_focus();
-    let r = text_at(ui, rect.left_center(), Align2::LEFT_CENTER, text, Type::Hud, if hot { tok::INK_STRONG } else { tok::MUTED });
+    let r = text_at(ui, rect.left_center(), Align2::LEFT_CENTER, text, Type::Hud, if hot { tok::INK_STRONG } else { tok::ACCENT_INK });
     if hot {
         ui.painter().hline(r.x_range(), r.max.y + 1.0, Stroke::new(1.0, tok::MUTED));
     }
