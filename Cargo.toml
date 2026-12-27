@@ -3,7 +3,7 @@ resolver = "3"
 members = ["apps/layerlens"]
 
 [workspace.package]
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 edition = "2024"
 rust-version = "1.92"
 license = "CC-BY-NC-SA-4.0"
@@ -32,6 +32,16 @@ log = "0.4"
 env_logger = "0.11"
 thiserror = "2"
 pollster = "0.4"
+# The updater: HTTPS by rustls (no OpenSSL), versions, checksums and the archives of the packages.
+# rustls with `ring`: the default `aws-lc` needs CMake and NASM to build on Windows.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+semver = "1"
+sha2 = "0.10"
+tempfile = "3"
+flate2 = "1"
+tar = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
