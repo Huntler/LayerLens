@@ -11,6 +11,7 @@ use layerlens_voxel::Resolution;
 
 use crate::prefs::Prefs;
 use crate::theme::{self, Icon, Type, m, tok};
+use crate::update::check::ENGINE_REV;
 
 /// The size of the window, when the screen has room for it.
 const SIZE: Vec2 = Vec2::new(760.0, 540.0);
@@ -144,6 +145,8 @@ pub struct Model<'a> {
     pub graphics: &'a str,
     /// The numbers of the open print; empty without one.
     pub stats: &'a [String],
+    /// What the last look for updates found; empty before one.
+    pub update_status: &'a str,
 }
 
 /// What the app has to do.
@@ -165,6 +168,8 @@ pub enum Action {
     /// Put scene, camera, light and lens back to how they came.
     ResetCamera,
     ClearRecent,
+    /// Ask GitHub for a newer version now.
+    CheckUpdates,
     Close,
 }
 
@@ -376,6 +381,12 @@ fn general(ui: &mut Ui, model: &mut Model<'_>, out: &mut Vec<Action>) {
     if button_row(ui, "Recent files", hint, "CLEAR") {
         out.push(Action::ClearRecent);
     }
+    let hint = "Asks GitHub whether there is a newer version.";
+    switch_row(ui, "Look for updates at the start", hint, &mut prefs.updates);
+    let status = if model.update_status.is_empty() { "Looks for a newer version now." } else { model.update_status };
+    if button_row(ui, "Updates", status, "CHECK NOW") {
+        out.push(Action::CheckUpdates);
+    }
 }
 
 fn tutorials(ui: &mut Ui, prefs: &mut Prefs) {
@@ -486,6 +497,8 @@ fn keys(ui: &mut Ui) {
 fn about(ui: &mut Ui, model: &mut Model<'_>) {
     words(ui, &format!("LayerLens {}", env!("CARGO_PKG_VERSION")), "Free for non-commercial use, CC BY-NC-SA 4.0");
     line(ui);
+    words(ui, "Engine", ENGINE_REV.trim());
+    line(ui);
     folder(ui, model.folder);
     words(ui, "Graphics card", model.graphics);
     line(ui);
@@ -548,6 +561,7 @@ mod tests {
                     folder: Some(Path::new("/home/someone/.config/layerlens/with/a/rather/long/way/to/it")),
                     graphics: "A graphics card with a long name · Vulkan",
                     stats: &self.stats,
+                    update_status: "Version 9.9.9 is available. Engine v9.9.9 is out. It comes with a later LayerLens version.",
                 };
                 actions.extend(show(ui.ctx(), &mut self.state, model));
             });
@@ -676,6 +690,9 @@ mod tests {
         assert_eq!(fixture.press(&ctx, "RESET CAMERA AND LIGHT"), [Action::ResetCamera]);
         fixture.press(&ctx, "QUICK");
         assert_eq!(fixture.prefs.preview_samples, 16);
+        fixture.state.tab = Tab::General;
+        assert_eq!(fixture.press(&ctx, "CHECK NOW"), [Action::CheckUpdates]);
+        fixture.press(&ctx, "ON");
         fixture.state.tab = Tab::Simulation;
         assert_eq!(fixture.press(&ctx, "OFF"), [Action::SwitchSimulation(true)]);
         assert_eq!(fixture.press(&ctx, "QUICK"), [Action::SetMethod(Method::Fast)]);

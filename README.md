@@ -22,6 +22,16 @@ Download a package from the [releases](https://github.com/Huntler/LayerLens/rele
 You need a graphics card with Vulkan, Metal or DirectX 12. The packages are not signed, so macOS and Windows warn at the first
 start: [what to do](packaging/README.md#unsigned-builds).
 
+## Updates
+
+At the start of the window LayerLens asks GitHub which releases of LayerLens and which tags of the engine there are, and which
+engine a new release is built with. The request names only the program and its version; GitHub sees your address, as for any
+download. If there is a newer version, LayerLens asks first, then downloads it, checks it against the release's checksums,
+installs it and restarts. An installation that it cannot replace (built from source, from a package manager, or in a folder it
+cannot write to) gets a link to the download page.
+
+Turn it off under Settings > General > Look for updates at the start. CHECK NOW looks when you ask. The command line never looks.
+
 ## Files
 
 LayerLens opens `.gcode`, `.gcode.3mf` and its own `.lens` scenes. Files from Bambu Studio, PrusaSlicer, OrcaSlicer and CuraEngine

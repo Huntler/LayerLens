@@ -18,14 +18,28 @@ fn has_display(var: impl Fn(&str) -> Option<OsString>) -> bool {
         || ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"].iter().any(|v| var(v).is_some_and(|v| !v.is_empty()))
 }
 
+/// What the dialog says when the new version did not start after an update.
+fn restart_text(problem: &str) -> String {
+    format!("The update is installed. Please start LayerLens again.\n\n{}.", problem.trim_end_matches('.'))
+}
+
+/// Tells the user that the update is in place and only the restart failed.
+pub fn report_restart(problem: &str) {
+    say("LayerLens is updated", problem, restart_text(problem));
+}
+
 /// Tells the user, on stderr and in a dialog when one can be shown.
 pub fn report(title: &str, problem: &str) {
+    say(title, problem, text(problem));
+}
+
+fn say(title: &str, problem: &str, description: String) {
     eprintln!("{title}: {}.", problem.trim_end_matches('.'));
     if !has_display(|v| std::env::var_os(v)) {
         return;
     }
     // Without zenity this returns at once, and stderr has said it.
-    rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title(title).set_description(text(problem)).show();
+    rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title(title).set_description(description).show();
 }
 
 #[cfg(test)]
@@ -39,6 +53,12 @@ mod tests {
         for api in ["Vulkan", "Metal", "DirectX 12"] {
             assert!(said.contains(api), "{said}");
         }
+    }
+
+    #[test]
+    fn a_failed_restart_does_not_speak_of_graphics_cards() {
+        let said = restart_text("Couldn't start layerlens.");
+        assert!(said.contains("Please start LayerLens again") && !said.contains("Vulkan") && !said.contains(".."), "{said}");
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]

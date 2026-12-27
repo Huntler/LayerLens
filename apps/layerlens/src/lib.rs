@@ -26,6 +26,7 @@ mod startup;
 mod theme;
 mod tour;
 mod tours;
+mod update;
 mod welcome;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -83,8 +84,9 @@ pub fn main_with_args() -> i32 {
                 (None, Some(own)) => Ok(sim::Sim::from_app_file(own)),
                 _ => sim::Sim::from_flags(sim_file.map(String::as_str), no_sim),
             };
+            let launch = update::Launch { scenes, sim: sim_file.map(PathBuf::from), no_sim };
             match sim {
-                Ok(sim) => gui(file, scenes, sim),
+                Ok(sim) => gui(file, launch, sim),
                 Err(e) => {
                     eprintln!("Bad --sim: {e}.");
                     cli::EXIT_INPUT
@@ -102,7 +104,7 @@ pub fn main_gui() -> i32 {
         Some(own) => sim::Sim::from_app_file(own),
         None => sim::Sim::default(),
     };
-    gui(file, Vec::new(), sim)
+    gui(file, update::Launch::default(), sim)
 }
 
 /// Device limits and features the app asks for (the adapter's maxima for storage buffers, so big volumes fit;
@@ -131,6 +133,11 @@ impl eframe::App for GuiApp {
 
     fn on_exit(&mut self) {
         self.app.close();
+        if let Some(restart) = self.app.take_restart()
+            && let Err(e) = restart.start()
+        {
+            startup::report_restart(&e);
+        }
     }
 }
 
@@ -139,7 +146,7 @@ fn window_icon() -> Option<egui::IconData> {
     eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon/icon-256.png")).ok()
 }
 
-fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>, sim: sim::Sim) -> i32 {
+fn gui(file: Option<PathBuf>, launch: update::Launch, sim: sim::Sim) -> i32 {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("LayerLens")
         // Linux desktops match the window to `layerlens.desktop` by this.
@@ -167,7 +174,7 @@ fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>, sim: sim::Sim) -> i32 {
     let running = started.clone();
     let start: eframe::AppCreator = Box::new(move |cc| {
         let rs = cc.wgpu_render_state.clone().ok_or("the wgpu renderer is not available")?;
-        let mut app = app::App::with_scenes(&cc.egui_ctx, rs, false, &scene_dirs);
+        let mut app = app::App::with_scenes(&cc.egui_ctx, rs, false, &launch.scenes);
         app.sim = sim;
         if let Some(f) = app::settings_path() {
             app.keep_prefs(f);
@@ -178,6 +185,10 @@ fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>, sim: sim::Sim) -> i32 {
         if let Some(f) = file {
             app.open(f, None);
         }
+        // Only here: no screenshot, script, test or subcommand ever looks for updates.
+        app.update.launch = launch;
+        let ctx = cc.egui_ctx.clone();
+        app.update.start(app.prefs.prefs.updates, Arc::new(move || ctx.request_repaint()));
         running.store(true, Ordering::Relaxed);
         Ok(Box::new(GuiApp { app }))
     });

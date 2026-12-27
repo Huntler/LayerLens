@@ -1,13 +1,13 @@
 # Changelog
 
-## 0.1.0-rc.3
+## 0.1.0-rc.4
 
 The simulation calculates how the melt flows, instead of laying lines by rules. Built with
 [layerlens-engine](https://github.com/Huntler/layerlens-engine) v0.1.0-rc.3.
 
 ### New
 
-- Three simulations in the settings: ACCURATE (the new one, and the default), BALANCED (the one of rc.2) and QUICK.
+- Three simulations in the settings: ACCURATE (the new one, and the default), BALANCED (the one of rc.3) and QUICK.
 - MELT in the advanced settings of the simulation: size of the nozzle's face, length of the melt zone, fineness of the flow, stiffness of
   the printer in z, and how much of the filament really arrives.
 - The filament in the G-code decides how much plastic comes out: too high or too low a flow ratio shows in the print.
@@ -17,6 +17,25 @@ The simulation calculates how the melt flows, instead of laying lines by rules. 
 - ACCURATE is slow: minutes for a small print, hours for a large one. Making it faster is planned for the next version. BALANCED takes as
   long as before.
 - IMPROVE compares its versions with BALANCED.
+
+## 0.1.0-rc.3
+
+LayerLens updates itself. Same engine as rc.2.
+
+rc.1 and rc.2 cannot update themselves, so install this version by hand once.
+
+### New
+
+- At the start LayerLens looks on GitHub for a newer version and asks before it downloads and installs it. It then restarts
+  with the print that was open.
+- The AppImage, the `.tar.gz`, the macOS app, the Windows installer and the `.zip` update themselves. Other installations get a
+  link to the download page.
+- Settings: switch off the look at the start, or CHECK NOW. ABOUT names the engine.
+
+### Known limits
+
+- Downloads are checked against the release's checksums, not against a signature.
+- Updating on Windows and macOS has not been tried on real machines.
 
 ## 0.1.0-rc.2
 
