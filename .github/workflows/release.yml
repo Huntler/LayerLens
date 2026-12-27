@@ -52,8 +52,9 @@ jobs:
           # Ubuntu 22.04: an old glibc, so the binaries also run on older distributions.
           - name: linux
             os: ubuntu-22.04
+          # Intel: GitHub often has no free arm64 machine. The package holds both architectures either way.
           - name: macos
-            os: macos-15
+            os: macos-15-intel
           - name: windows
             os: windows-2025
     defaults:
