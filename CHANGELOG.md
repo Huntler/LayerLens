@@ -18,6 +18,11 @@ First release candidate. Built with [layerlens-engine](https://github.com/Huntle
 - Packages: Linux x86_64 (AppImage, `.tar.gz`), macOS universal (`.dmg`), Windows x86_64 (installer, `.zip`),
   with file associations for `.gcode`, `.gcode.3mf` and `.lens`.
 
+### Licence
+
+- From this version on CC BY-NC-SA 4.0: non-commercial use, and changed versions under the same licence. Earlier commits were
+  MIT OR Apache-2.0.
+
 ### Known limits
 
 - The simulation constants are estimates; they are not measured on a calibration print yet.

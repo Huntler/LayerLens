@@ -6,7 +6,7 @@ members = ["apps/layerlens"]
 version = "0.1.0-rc.1"
 edition = "2024"
 rust-version = "1.92"
-license = "MIT OR Apache-2.0"
+license = "CC-BY-NC-SA-4.0"
 
 [workspace.dependencies]
 # The engine: a checkout of layerlens-engine next to this repository.
