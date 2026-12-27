@@ -1,5 +1,5 @@
 //! `layerlens screenshot`: runs the GUI offscreen (no window), renders egui into a texture and saves a PNG.
-//! Used for design review (§16 A11).
+//! Used for design review.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
