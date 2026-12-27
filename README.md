@@ -27,55 +27,76 @@ start: [what to do](packaging/README.md#unsigned-builds).
 LayerLens opens `.gcode`, `.gcode.3mf` and its own `.lens` scenes. Files from Bambu Studio, PrusaSlicer, OrcaSlicer and CuraEngine
 are tested.
 
-## Render
+## First steps
 
-Layer lines, seams, colour changes and translucent filament, in a studio, on an open book, on the print bed or on a
-workbench. Save pictures of any size with SAVE IMAGE.
+At the first start LayerLens asks whether you want the simple or the advanced mode and what kind of printer you have. Short tips
+then point at the buttons of each page. Close one with ×, or turn them all off; `?` or `F1` shows the tips of a page again.
+
+No file at hand? The start page has two samples: a boat that prints well, and an overhang that falls down.
+
+| Page | For |
+|---|---|
+| PREVIEW | what the print looks like, its colours, and every layer |
+| CHECK | what would go wrong, before you print |
+| IMPROVE | better slicer settings |
+| PHOTO | scene, light, lens, and saving the picture |
+| MY PRINTER | calibration, and how your printer prints |
+
+Simple mode shows the usual options. MORE OPTIONS at the end of a column switches to advanced mode, which shows all of them.
+AS SLICED and AS PRINTED above the picture switch between the clean toolpaths and the simulated print.
+
+## Keys
 
 | Control | Does |
 |---|---|
-| Drag / right-drag / scroll | orbit / pan / zoom |
+| Drag / right-drag / scroll | turn / move / zoom |
 | Shift-drag | move the light |
 | Alt-click | focus on a point |
 | `1` … `9` | scene |
 | `[` `]` | layer down, layer up |
 | Home, double-click | reset the camera |
+| `I` | look for flaws, and back |
+| `N` `P` `X` | next flaw, previous flaw, cut the print open |
+| `A` | all plates put together |
+| `R`, Shift + `R` | turn the print by 90° |
+| `F1` | tips for this page |
 | Ctrl/⌘ + O, S, E | open, save scene, save image |
+| Ctrl/⌘ + comma | settings |
+| Ctrl/⌘ + plus, minus | larger, smaller texts |
 
-## Camera
+## Preview
 
-Lens and focal length, depth of field, focus, vignette, image size and look. The settings stay for the next print.
+Layer lines, seams, colour changes and translucent filament. Click a colour to try another one. Filaments come from a library with
+colour, surface and translucency; add your own, and import or export them as TOML files.
 
-## Simulation
+## Check
 
-Shows the print as the printer would make it, flaws included. The print grows in the view while it is simulated, which takes from
-a second to about two minutes. Every effect has a slider. [How it works](https://github.com/Huntler/layerlens-engine#how-the-simulation-works).
+Lists what is wrong with the simulated print: sagging or fallen lines, weak layers, lifted corners, gaps, strings, supports that
+stick and more. Click a flaw to see it and what helps against it.
 
-## Calibrate
+A project with several plates can also be shown put together as in the slicer. CHECK then measures how the parts fit: gaps,
+overlaps and play.
 
-Matches the simulation to your own printer: print a test part, compare it step by step with sample pictures, and apply the result.
-The part is "[All In One 3D Printer test](https://www.thingiverse.com/thing:2656594)" by majda107, remixed as "Ultimate 3D Printer
-Test Plate" by Sigala3D.
+## Improve
 
-## Inspect
-
-Press `I` for a list of what is wrong with the simulated print: sagging or fallen lines, weak layers, lifted corners, gaps, strings,
-supports that stick and more. Click an entry to see it, step through with `N` and `P`, and cut the print open with `X`.
-
-## Assembly
-
-Press `A` to see all plates of a project put together as in the slicer. INSPECT then also measures how the parts fit: gaps, overlaps
-and play.
-
-## Optimize
-
-Searches for better slicer settings. Choose what matters (smooth walls, strength, print time, little support); LayerLens slices, simulates and
-inspects several versions and saves the best one as a new file. It can also place supports only where the print would fail.
+Choose what matters (smooth walls, strength, print time, little support). LayerLens slices, simulates and checks several versions and
+saves the best one as a new file; yours stays as it is. It can also place supports only where the print would fail.
 Needs [Bambu Studio](https://bambulab.com/download) and a project that contains the models.
 
-## Filaments
+## Photo
 
-A library of filaments with colour, surface and translucency. Add your own, and import or export them as TOML files.
+The print in a studio, on an open book, on the print bed or on a workbench. Lens and focal length, depth of field, focus, vignette,
+image size and look. Pictures can have any size. The settings stay for the next print.
+
+## My printer
+
+The simulation shows the print as the printer would make it, flaws included. The print grows in the view while it is simulated, which
+takes from a second to about two minutes. [How it works](https://github.com/Huntler/layerlens-engine#how-the-simulation-works).
+
+Calibrate it for your own printer: print a test part, compare it step by step with sample pictures, and apply the result. You can stop
+and go on later. In advanced mode every effect has a slider too.
+The part is "[All In One 3D Printer test](https://www.thingiverse.com/thing:2656594)" by majda107, remixed as "Ultimate 3D Printer
+Test Plate" by Sigala3D.
 
 ## Scenes
 

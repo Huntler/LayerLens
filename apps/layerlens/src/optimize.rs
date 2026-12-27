@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use egui::{Align2, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use layerlens_gcode::{Cancel, Progress};
@@ -11,8 +11,10 @@ use layerlens_optimize::{self as optimize, Change, Event, Found, Goals, Measures
 use layerlens_simulate::config::SimConfig;
 
 use crate::bambu::{self, Bambu};
+use crate::inspect::heading;
 use crate::jobs::Job;
 use crate::theme::{self, Type, m, tok};
+use crate::tour::Spot;
 
 /// What the search has done so far, for the page to show while it runs.
 #[derive(Clone, Default)]
@@ -73,6 +75,10 @@ pub struct State {
     live: Arc<Mutex<Live>>,
     pub found: Option<Found>,
     pub saved: Option<PathBuf>,
+    /// The search for Bambu Studio, run once on a thread; empty while it still looks.
+    bambu: Option<Arc<OnceLock<Option<Bambu>>>>,
+    /// Where the elements a tutorial points at were drawn in the last frame of the panel.
+    pub spots: Vec<(Spot, Rect)>,
 }
 
 impl Default for State {
@@ -90,6 +96,8 @@ impl Default for State {
             live: Arc::default(),
             found: None,
             saved: None,
+            bambu: None,
+            spots: Vec::new(),
         }
     }
 }
@@ -180,6 +188,38 @@ impl State {
         ));
     }
 
+    /// Bambu Studio, once the panel has found it.
+    pub fn bambu(&self) -> Option<Bambu> {
+        self.bambu.as_ref()?.get()?.clone()
+    }
+
+    /// Whether Bambu Studio is there; `None` while it still looks.
+    fn installed(&self) -> Option<bool> {
+        self.bambu.as_ref()?.get().map(Option::is_some)
+    }
+
+    /// Looks for Bambu Studio on a thread, unless that was done already: it may start a program.
+    fn look_for_bambu(&mut self, ctx: &egui::Context) {
+        if self.bambu.is_some() {
+            return;
+        }
+        let answer = Arc::new(OnceLock::new());
+        self.bambu = Some(answer.clone());
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = answer.set(Bambu::find());
+            ctx.request_repaint();
+        });
+    }
+
+    /// Notes where an element of a tutorial is, as far as it can be seen.
+    fn spot_at(&mut self, ui: &Ui, spot: Spot, rect: Rect) {
+        let seen = rect.intersect(ui.clip_rect());
+        if seen.is_positive() {
+            self.spots.push((spot, seen));
+        }
+    }
+
     /// Whether there is something to show instead of the picture.
     pub fn shows(&self) -> bool {
         self.job.is_some() || self.found.is_some()
@@ -209,33 +249,67 @@ fn row(ui: &mut Ui, label: &str, value: &str, color: egui::Color32) {
     theme::text_at(ui, rect.right_center(), Align2::RIGHT_CENTER, value, Type::Mono, color);
 }
 
-/// The left column.
-pub fn panel(ui: &mut Ui, state: &mut State, open: &Source) -> Option<Action> {
+/// The left column. In `advanced` mode it shows what may change; `foot` draws what the app adds at its end.
+pub fn panel(ui: &mut Ui, state: &mut State, open: &Source, advanced: bool, foot: &mut dyn FnMut(&mut Ui)) -> Option<Action> {
     let mut action = None;
+    state.spots.clear();
+    state.look_for_bambu(ui.ctx());
     egui::ScrollArea::vertical().id_salt("left_optimize").auto_shrink([false, false]).show(ui, |ui| {
         egui::Frame::NONE.inner_margin(egui::Margin::symmetric(m::MARGIN as i8, 0)).show(ui, |ui| {
             ui.set_width(m::LEFT_W - 2.0 * m::MARGIN);
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
             ui.add_space(18.0);
-            theme::eyebrow(ui, "01", "OPTIMIZE");
-            ui.add_space(6.0);
-            text(ui, "Slices the part with other settings, simulates each version, and learns which print it best.", tok::MUTED);
+            theme::eyebrow(ui, "IMPROVE");
+            ui.add_space(8.0);
+            heading(ui, "Find better settings", tok::INK_STRONG);
+            let what = "LayerLens slices your print again and again with other settings, checks each version and keeps \
+                        the best. Your file stays as it is; the result is a new one.";
+            text(ui, what, tok::MUTED);
+            missing_slicer(ui, state);
             let running = state.job.is_some();
             ui.add_enabled_ui(!running, |ui| action = source(ui, state, open));
-            ui.add_enabled_ui(!running, |ui| choices(ui, state));
+            ui.add_enabled_ui(!running, |ui| choices(ui, state, advanced));
             ui.add_space(10.0);
-            let ready = (state.other.is_some() || open.is_some()) && !state.keys.is_empty();
-            if running {
-                if theme::button(ui, "CANCEL", false, true, ui.available_width()).clicked() {
-                    action = Some(Action::Cancel);
-                }
-            } else if theme::button(ui, "FIND BETTER SETTINGS", true, ready, ui.available_width()).clicked() && ready {
-                action = Some(Action::Start);
-            }
+            action = start(ui, state, open.is_some()).or(action.take());
+            ui.add_space(14.0);
+            foot(ui);
             ui.add_space(24.0);
         });
     });
     action
+}
+
+/// Says that the slicer is missing, at the top where it is seen, and looks again when asked.
+fn missing_slicer(ui: &mut Ui, state: &mut State) {
+    if state.installed() != Some(false) {
+        return;
+    }
+    let missing = "Bambu Studio is not installed. LayerLens needs it to slice each version. Install it from \
+                   bambulab.com/download, then press LOOK AGAIN.";
+    text(ui, missing, tok::WARN);
+    if theme::button(ui, "LOOK AGAIN", false, true, ui.available_width()).clicked() {
+        state.bambu = None;
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The button that starts or stops the search, with what stands in its way.
+fn start(ui: &mut Ui, state: &mut State, open: bool) -> Option<Action> {
+    if state.job.is_some() {
+        let cancel = theme::button(ui, "CANCEL", false, true, ui.available_width());
+        return cancel.clicked().then_some(Action::Cancel);
+    }
+    let installed = state.installed();
+    if state.keys.is_empty() {
+        text(ui, "Nothing may change. Switch a setting on in the advanced mode.", tok::WARN);
+    }
+    if installed == Some(true) && state.other.is_none() && !open {
+        text(ui, "Choose a project first.", tok::WARN);
+    }
+    let ready = installed == Some(true) && (state.other.is_some() || open) && !state.keys.is_empty();
+    let button = theme::button(ui, "FIND BETTER SETTINGS", true, ready, ui.available_width());
+    state.spot_at(ui, Spot::Optimize, button.rect);
+    (ready && button.clicked()).then_some(Action::Start)
 }
 
 /// Which project and plate.
@@ -256,7 +330,7 @@ fn source(ui: &mut Ui, state: &mut State, open: &Source) -> Option<Action> {
             theme::readout(ui, "FILE", name, tok::INK);
             theme::readout(ui, "PLATE", &plate.to_string(), tok::INK);
         }
-        (None, None) => text(ui, "Open a sliced project, or choose one here. It has to hold the model, not only G-code.", tok::MUTED),
+        (None, None) => text(ui, "This needs the project with the model in it, as Bambu Studio saves it. G-code alone is not enough.", tok::WARN),
     }
     if back {
         state.other = None;
@@ -279,9 +353,12 @@ fn may_change(ui: &mut Ui, state: &mut State, of_supports: bool) {
     }
 }
 
-/// What matters, what may change, and how long to look.
-fn choices(ui: &mut Ui, state: &mut State) {
-    ui.add_space(8.0);
+/// The versions of the quick, the normal and the thorough search.
+const LOOKS: [u32; 3] = [10, 30, 60];
+
+/// What matters.
+fn goals(ui: &mut Ui, state: &mut State) {
+    let top = ui.cursor().min;
     theme::hud(ui, "WHAT MATTERS", tok::ACCENT_INK);
     let usual = Goals::default();
     let goals = [
@@ -295,7 +372,21 @@ fn choices(ui: &mut Ui, state: &mut State) {
         theme::slider(ui, label, value, 0.0..=1.0, usual, 0.05).on_hover_text(help);
     }
     text(ui, "Fallen plastic, strings and other flaws always count.", tok::FAINT);
-    ui.add_space(8.0);
+    state.spot_at(ui, Spot::Goals, Rect::from_min_max(top, Pos2::new(top.x + ui.available_width(), ui.min_rect().max.y)));
+}
+
+/// How long to look, as three choices.
+fn how_long(ui: &mut Ui, state: &mut State) {
+    theme::hud(ui, "HOW LONG TO LOOK", tok::ACCENT_INK);
+    let chosen = LOOKS.iter().position(|n| *n == state.tries as u32);
+    if let Some(i) = theme::cells(ui, &["QUICK", "NORMAL", "THOROUGH"], chosen, true) {
+        state.tries = LOOKS[i] as f32;
+    }
+    text(ui, &format!("Tries {:.0} versions. More take longer and find better settings.", state.tries), tok::FAINT);
+}
+
+/// What may change and how many versions, for those who want to say.
+fn details(ui: &mut Ui, state: &mut State) {
     theme::hud(ui, "WHAT MAY CHANGE", tok::ACCENT_INK);
     may_change(ui, state, false);
     ui.add_space(8.0);
@@ -311,6 +402,18 @@ fn choices(ui: &mut Ui, state: &mut State) {
     theme::param_row(ui, "RUNS PER VERSION", &format!("{:.0}", state.seeds), state.seeds as u32 != usual.seeds);
     let help = "Every print is partly luck. The mean of several runs tells good settings from lucky ones.";
     theme::slider(ui, "optimize_seeds", &mut state.seeds, 1.0..=6.0, usual.seeds as f32, 1.0).on_hover_text(help);
+}
+
+/// What matters, what may change, and how long to look.
+fn choices(ui: &mut Ui, state: &mut State, advanced: bool) {
+    ui.add_space(8.0);
+    goals(ui, state);
+    ui.add_space(8.0);
+    if advanced {
+        details(ui, state);
+    } else {
+        how_long(ui, state);
+    }
 }
 
 /// The versions and the result, in place of the picture.
@@ -538,6 +641,26 @@ pub mod tests {
         let changes = live.changes(&trials[6]);
         let found = Found { settings, changes, before: measures(0.02, 3000.0), after: measures(0.008, 3600.0), file: Vec::new(), trials };
         (live, found)
+    }
+
+    #[test]
+    fn the_panel_waits_for_bambu_studio() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        // Found to be missing, so that no test looks on this computer.
+        let answer = Arc::new(OnceLock::new());
+        answer.set(None).expect("empty");
+        let mut state = State { bambu: Some(answer), ..Default::default() };
+        let open = Some(("part.gcode.3mf".to_string(), Arc::new(Vec::new()), 1));
+        for advanced in [false, true] {
+            let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(m::LEFT_W, 2000.0));
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let mut foot = false;
+            ctx.run_ui(input, |ui| assert!(panel(ui, &mut state, &open, advanced, &mut |_| foot = true).is_none())).drop_without_applying_deltas();
+            let spots: Vec<Spot> = state.spots.iter().map(|s| s.0).collect();
+            assert!(foot && spots == [Spot::Goals, Spot::Optimize], "{spots:?}");
+        }
+        assert!(state.bambu().is_none());
     }
 
     #[test]

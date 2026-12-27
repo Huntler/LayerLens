@@ -2,6 +2,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use layerlens_gcode::{Cancel, Progress};
 
@@ -69,6 +70,15 @@ impl<T: Send + 'static> Job<T> {
         Job { shared, cancel }
     }
 
+    /// Cancels the job and waits for its thread, but not beyond `until`. A thread that still uses the graphics card
+    /// while the program ends would crash in the driver.
+    pub fn stop(&self, until: Instant) {
+        self.cancel.cancel();
+        while Arc::strong_count(&self.shared) > 1 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Takes the result when the job is done.
     pub fn take(&self) -> Option<Result<T, String>> {
         lock(&self.shared).result.take()
@@ -85,7 +95,6 @@ impl<T: Send + 'static> Job<T> {
 mod tests {
     use super::*;
     use std::sync::mpsc;
-    use std::time::Duration;
 
     fn end(work: impl FnOnce(&dyn Progress, &Cancel) -> Result<u32, String> + Send + 'static) -> Result<u32, String> {
         let (tx, rx) = mpsc::channel();
@@ -111,5 +120,23 @@ mod tests {
         });
         assert!(poison.join().is_err() && job.shared.is_poisoned());
         assert_eq!((job.progress().0, job.take()), ("WORKING".to_string(), Some(Ok(1))));
+    }
+
+    #[test]
+    fn stop_waits_for_the_thread() {
+        let (done, finished) = mpsc::channel();
+        let job = Job::spawn(
+            "WAIT",
+            || (),
+            move |_, cancel| {
+                while !cancel.is_cancelled() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                std::thread::sleep(Duration::from_millis(30));
+                done.send(()).map_err(|e| e.to_string())
+            },
+        );
+        job.stop(Instant::now() + Duration::from_secs(10));
+        assert!(finished.try_recv().is_ok(), "the work has ended");
     }
 }

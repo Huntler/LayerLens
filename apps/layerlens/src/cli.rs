@@ -32,8 +32,12 @@ layerlens inspect <file> [--plate N | --assembly] [--sim CONFIG.json] [--no-sim]
 layerlens optimize <project.3mf> --out better.gcode.3mf [--plate N] [--smooth PERCENT] [--strength PERCENT] [--time PERCENT] [--support PERCENT]
     [--settings outer_wall_speed,seam_position,...] [--tries N] [--seeds N] [--sim CONFIG.json]
     find slicer settings that print a plate better (needs Bambu Studio, which slices every version)
-layerlens screenshot [file] --out ui.png [--size WxH] [--page view|filaments|camera|simulation|calibrate|inspect|optimize] [--item N] [--step N] [--advanced] [--scale S] [--saving] [--quit]
+layerlens screenshot [file] --out ui.png [--size WxH] [--page preview|check|improve|photo|printer|calibrate|filaments] [--item N] [--step N] [--advanced] [--scale S] [--saving] [--quit]
     [--sim CONFIG.json] [--no-sim] [--assembly]
+layerlens screenshot [file] --script steps.txt [--out DIR] [--settings FILE.toml] [--size WxH] [--scale S] [--page ..] [--sim CONFIG.json] [--no-sim]
+    click through the GUI. One command per line, places in points, # starts a comment:
+    click NAME [#N], clickat X,Y, hover X,Y, drag X1,Y1 X2,Y2, scroll X,Y DY (negative goes down), key [Ctrl+|Shift+|Alt+]NAME,
+    type TEXT, open PATH, answer PATH (in the file dialog), wait SECONDS, settle [SECONDS], shot NAME.png, expect NAME, reject NAME, list, frames N
 
 --assembly shows all printed parts of a .gcode.3mf put together; --plate, --rotate, --max-layer and --resolution do not apply.
 
@@ -952,18 +956,22 @@ pub fn info(a: &[String]) -> i32 {
 
 pub fn screenshot(a: &[String]) -> i32 {
     let args = Args::parse(a);
-    let Some(out) = args.get("--out").map(PathBuf::from) else {
-        eprintln!("Missing --out. {USAGE}");
+    let script = args.get("--script").map(PathBuf::from);
+    let out = args.get("--out").map(PathBuf::from);
+    if script.is_none() && (out.is_none() || args.has("--script")) {
+        eprintln!("Missing --out or the script file. {USAGE}");
         return EXIT_INPUT;
-    };
+    }
+    // A script saves its pictures into a folder, this one unless told otherwise.
+    let out = out.unwrap_or_else(|| PathBuf::from("."));
     let size = args.get("--size").and_then(parse_size).unwrap_or([1440, 900]);
-    let page = match args.get("--page").unwrap_or("view") {
+    let page = match args.get("--page").unwrap_or("preview") {
         "filaments" => crate::app::Page::Filaments,
-        "camera" => crate::app::Page::Camera,
-        "inspect" => crate::app::Page::Inspect,
-        "optimize" => crate::app::Page::Optimize,
-        "simulation" | "simulator" | "calibrate" => crate::app::Page::Simulation,
-        _ => crate::app::Page::View,
+        "photo" | "camera" => crate::app::Page::Photo,
+        "check" | "inspect" => crate::app::Page::Check,
+        "improve" | "optimize" => crate::app::Page::Improve,
+        "printer" | "simulation" | "simulator" | "calibrate" => crate::app::Page::Printer,
+        _ => crate::app::Page::Preview,
     };
     let calibrating = args.get("--page").is_some_and(|p| p == "calibrate");
     let step = args.get("--step").and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -979,6 +987,7 @@ pub fn screenshot(a: &[String]) -> i32 {
         calibrating,
         step,
         advanced: args.has("--advanced"),
+        settings: args.get("--settings").map(PathBuf::from),
         scale,
         saving: args.has("--saving"),
         assembly: args.has("--assembly"),
@@ -986,11 +995,12 @@ pub fn screenshot(a: &[String]) -> i32 {
         quit: args.has("--quit"),
         sim,
     };
-    match crate::screenshot::take(file, &out, shot) {
-        Ok(()) => {
-            eprintln!("SAVED {}", out.display());
-            EXIT_OK
-        }
+    let done = match &script {
+        Some(script) => crate::screenshot::run_script(file, script, &out, shot),
+        None => crate::screenshot::take(file, &out, shot).map(|()| eprintln!("SAVED {}", out.display())),
+    };
+    match done {
+        Ok(()) => EXIT_OK,
         Err((code, msg)) => {
             eprintln!("{msg}");
             code
