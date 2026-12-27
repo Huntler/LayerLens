@@ -27,6 +27,8 @@ mod startup;
 mod theme;
 #[allow(dead_code)]
 mod tour;
+#[allow(dead_code)]
+mod tours;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;

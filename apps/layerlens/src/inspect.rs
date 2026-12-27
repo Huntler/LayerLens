@@ -10,6 +10,7 @@ use layerlens_inspect::{self as inspect, Finding, Joint, Kind, Patch, Probe, Rep
 use layerlens_render::{Camera, CameraFrame, ColorBy, View};
 
 use crate::theme::{self, Type, m, tok};
+use crate::tour::Spot;
 
 /// How coarsely a large print was simulated: the size of its cells, mm, where the simulation made them larger.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -144,11 +145,24 @@ pub struct State {
     pub tolerances: Tolerances,
     /// The camera of the whole print while a spot is looked at.
     pub home: Option<Camera>,
+    /// Where the elements a tutorial points at were drawn in the last frame of the panel.
+    #[allow(dead_code)] // read by the tutorials
+    pub spots: Vec<(Spot, Rect)>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { selected: None, all: false, marks: true, cut: false, depth: 0.0, whole: false, tolerances: Tolerances::default(), home: None }
+        State {
+            selected: None,
+            all: false,
+            marks: true,
+            cut: false,
+            depth: 0.0,
+            whole: false,
+            tolerances: Tolerances::default(),
+            home: None,
+            spots: Vec::new(),
+        }
     }
 }
 
@@ -280,6 +294,9 @@ pub enum Action {
     Select(Option<Item>),
     Step(isize),
     TurnOnSimulation,
+    /// Stop the running check: the simulation goes off.
+    StopSimulation,
+    Calibrate,
     ShowAssembly,
 }
 
@@ -290,51 +307,103 @@ pub struct Status {
     pub busy: bool,
     /// The project has an assembly, and whether it is shown.
     pub assembly: Option<bool>,
+    /// How long ago the printer was calibrated, in words ("12 days ago"); `None` when it never was.
+    pub calibrated: Option<String>,
+    /// The stage and the share done of the job that simulates the print.
+    pub progress: Option<(String, f32)>,
 }
 
-/// The left column.
-pub fn panel(ui: &mut Ui, state: &mut State, found: Option<&Inspection>, status: &Status) -> Option<Action> {
+/// The left column. In `advanced` mode it shows all numbers; `foot` draws what the app adds at its end.
+pub fn panel(
+    ui: &mut Ui,
+    state: &mut State,
+    found: Option<&Inspection>,
+    status: &Status,
+    advanced: bool,
+    foot: &mut dyn FnMut(&mut Ui),
+) -> Option<Action> {
     let mut action = None;
+    state.spots.clear();
     egui::ScrollArea::vertical().id_salt("left_inspect").auto_shrink([false, false]).show(ui, |ui| {
         egui::Frame::NONE.inner_margin(egui::Margin::symmetric(m::MARGIN as i8, 0)).show(ui, |ui| {
             ui.set_width(m::LEFT_W - 2.0 * m::MARGIN);
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
             ui.add_space(18.0);
-            theme::eyebrow(ui, "INSPECTION");
+            theme::eyebrow(ui, "CHECK");
             ui.add_space(8.0);
             match found {
                 Some(found) => {
-                    action = summary(ui, state, found, status);
+                    action = summary(ui, state, found, status, advanced);
                     action = card(ui, state, found).or(action.take());
-                    action = lists(ui, state, found).or(action.take());
+                    action = lists(ui, state, found, advanced).or(action.take());
                 }
-                None => action = nothing_yet(ui, status),
+                None => action = nothing_yet(ui, state, status),
             }
+            ui.add_space(14.0);
+            foot(ui);
             ui.add_space(24.0);
         });
     });
     action
 }
 
-fn text(ui: &mut Ui, s: &str, color: Color32) {
-    ui.add(egui::Label::new(egui::RichText::new(s).font(Type::Body.font()).color(color)).wrap());
+impl State {
+    /// Notes where an element of a tutorial is, as far as it can be seen.
+    fn spot_at(&mut self, ui: &Ui, spot: Spot, rect: Rect) {
+        let seen = rect.intersect(ui.clip_rect());
+        if seen.is_positive() {
+            self.spots.push((spot, seen));
+        }
+    }
 }
 
-fn nothing_yet(ui: &mut Ui, status: &Status) -> Option<Action> {
+fn text(ui: &mut Ui, s: &str, color: Color32) {
+    theme::text(ui, s, color);
+}
+
+/// A large title that wraps.
+pub fn heading(ui: &mut Ui, s: &str, color: Color32) {
+    ui.add(egui::Label::new(theme::job(s, Type::Display(20), color)).wrap());
+}
+
+fn nothing_yet(ui: &mut Ui, state: &mut State, status: &Status) -> Option<Action> {
+    if status.simulated
+        && let Some((stage, done)) = &status.progress
+    {
+        return running(ui, stage, *done);
+    }
+    let mut action = None;
     if !status.loaded {
         text(ui, "Open a G-code file first.", tok::MUTED);
-    } else if status.busy {
-        text(ui, "The inspection follows when the print is simulated.", tok::MUTED);
     } else if !status.simulated {
-        text(ui, "Flaws show in the simulated print only. Turn the simulation on to inspect it.", tok::MUTED);
-        ui.add_space(4.0);
-        if theme::button(ui, "TURN ON SIMULATION", true, true, ui.available_width()).clicked() {
-            return Some(Action::TurnOnSimulation);
-        }
+        heading(ui, "Will it print well?", tok::INK_STRONG);
+        let what = "LayerLens lays down every line like a real printer and shows what goes wrong: plastic that falls, \
+                    strings, gaps, lifted corners. This takes seconds to two minutes.";
+        text(ui, what, tok::MUTED);
+        ui.add_space(6.0);
+        action = check_button(ui, state);
+    } else if status.busy {
+        text(ui, "The check follows when the print is simulated.", tok::MUTED);
     } else {
-        text(ui, "There is nothing to inspect.", tok::MUTED);
+        text(ui, "There is nothing to check.", tok::MUTED);
     }
-    fit_button(ui, status)
+    fit_button(ui, status).or(action)
+}
+
+fn check_button(ui: &mut Ui, state: &mut State) -> Option<Action> {
+    let button = theme::button(ui, "CHECK THIS PRINT", true, true, ui.available_width());
+    state.spot_at(ui, Spot::CheckButton, button.rect);
+    button.clicked().then_some(Action::TurnOnSimulation)
+}
+
+/// The check while it runs.
+fn running(ui: &mut Ui, stage: &str, done: f32) -> Option<Action> {
+    heading(ui, "Printing it in the computer…", tok::INK_STRONG);
+    ui.add_space(4.0);
+    theme::param_row(ui, stage, &format!("{:.0} %", done * 100.0), false);
+    theme::progress_bar(ui, done);
+    ui.add_space(6.0);
+    theme::button(ui, "CANCEL", false, true, ui.available_width()).clicked().then_some(Action::StopSimulation)
 }
 
 fn fit_button(ui: &mut Ui, status: &Status) -> Option<Action> {
@@ -345,7 +414,56 @@ fn fit_button(ui: &mut Ui, status: &Status) -> Option<Action> {
     ask.then_some(Action::ShowAssembly)
 }
 
-fn summary(ui: &mut Ui, state: &mut State, found: &Inspection, status: &Status) -> Option<Action> {
+/// How many joints are worse than a small thing.
+fn bad_joints(report: &Report, t: &Tolerances) -> usize {
+    report.joints.iter().filter(|j| j.verdict(t).severity().is_some_and(|s| s > Severity::Minor)).count()
+}
+
+/// The flaws and joints worth a look, as one sentence.
+fn counts(report: &Report, t: &Tolerances) -> String {
+    let (severe, moderate) = (report.count(Severity::Severe), report.count(Severity::Moderate));
+    let flaws = |n: usize| if n == 1 { "flaw" } else { "flaws" };
+    let found = match (severe, moderate) {
+        (0, 0) => "No severe or moderate flaws".to_string(),
+        (s, 0) => format!("{s} severe {}", flaws(s)),
+        (0, n) => format!("{n} moderate {}", flaws(n)),
+        (s, n) => format!("{s} severe and {n} moderate flaws"),
+    };
+    match bad_joints(report, t) {
+        0 => format!("{found}."),
+        1 => format!("{found}, and 1 joint to look at."),
+        k => format!("{found}, and {k} joints to look at."),
+    }
+}
+
+/// The counts as a table, with what the simulation measured of the supports.
+fn readouts(ui: &mut Ui, state: &State, found: &Inspection) {
+    let report = &found.report;
+    for s in Severity::ALL {
+        let n = report.count(s);
+        theme::readout(ui, &format!("{} FLAWS", s.label()), &n.to_string(), if n > 0 { color(Some(s)) } else { tok::FAINT });
+    }
+    if !report.joints.is_empty() {
+        let bad = bad_joints(report, &state.tolerances);
+        theme::readout(ui, "JOINTS TO CHECK", &format!("{bad} OF {}", report.joints.len()), if bad > 0 { tok::WARN } else { tok::GOOD });
+    }
+    if let Some(holds) = found.support {
+        theme::readout(ui, "SUPPORTS HOLD BY", &format!("{:.0} % OF SOLID", holds * 100.0), tok::MUTED);
+    }
+}
+
+/// How far the verdicts can be trusted, said where they are read.
+fn trust(ui: &mut Ui, calibrated: Option<&str>) -> Option<Action> {
+    let Some(when) = calibrated else {
+        text(ui, "A guess: your printer is not calibrated yet.", tok::WARN);
+        return theme::text_button(ui, "CALIBRATE").clicked().then_some(Action::Calibrate);
+    };
+    text(ui, &format!("Calibrated {when}; the limits are still estimates."), tok::MUTED);
+    None
+}
+
+/// The headline and what stands behind it.
+fn verdict(ui: &mut Ui, state: &State, found: &Inspection, status: &Status, advanced: bool) -> Option<Action> {
     let report = &found.report;
     let joints = report.joints.iter().filter_map(|j| j.verdict(&state.tolerances).severity());
     let worst = joints.chain(report.findings.iter().map(|f| f.severity)).max();
@@ -357,35 +475,34 @@ fn summary(ui: &mut Ui, state: &mut State, found: &Inspection, status: &Status) 
         _ => "Looks good",
     };
     let headline = if status.simulated { headline } else { "As planned, not simulated" };
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::hover());
-    theme::text_at(
-        ui,
-        Pos2::new(rect.min.x, rect.center().y),
-        Align2::LEFT_CENTER,
-        headline,
-        Type::Display(20),
-        color(worst.filter(|s| *s > Severity::Minor)),
-    );
-    for s in Severity::ALL {
-        let n = report.count(s);
-        theme::readout(ui, &format!("{} FLAWS", s.label()), &n.to_string(), if n > 0 { color(Some(s)) } else { tok::FAINT });
+    heading(ui, headline, color(worst.filter(|s| *s > Severity::Minor)));
+    if advanced {
+        readouts(ui, state, found);
+    } else {
+        text(ui, &counts(report, &state.tolerances), tok::INK);
     }
-    if !report.joints.is_empty() {
-        let bad = report.joints.iter().filter(|j| j.verdict(&state.tolerances).severity().is_some_and(|s| s > Severity::Minor)).count();
-        theme::readout(ui, "JOINTS TO CHECK", &format!("{bad} OF {}", report.joints.len()), if bad > 0 { tok::WARN } else { tok::GOOD });
-    }
-    if let Some(holds) = found.support {
-        theme::readout(ui, "SUPPORTS HOLD BY", &format!("{:.0} % OF SOLID", holds * 100.0), tok::MUTED);
-    }
-    // Said where the verdicts are read, not only in the documentation.
-    text(ui, "The limits are estimates: no real print has confirmed them yet.", tok::WARN);
+    let action = status.simulated.then(|| trust(ui, status.calibrated.as_deref())).flatten();
     if let Some(large) = found.coarse.text() {
         text(ui, &large, tok::MUTED);
+    }
+    action
+}
+
+fn summary(ui: &mut Ui, state: &mut State, found: &Inspection, status: &Status, advanced: bool) -> Option<Action> {
+    let top = ui.cursor().min;
+    let mut action = verdict(ui, state, found, status, advanced);
+    state.spot_at(ui, Spot::Verdict, Rect::from_min_max(top, Pos2::new(top.x + ui.available_width(), ui.min_rect().max.y)));
+    ui.add_space(4.0);
+    if !status.simulated {
+        action = check_button(ui, state).or(action);
+    } else if state.selected.is_none() && !state.items(&found.report).is_empty() {
+        let worst = theme::button(ui, "START WITH THE WORST", true, true, ui.available_width());
+        action = worst.clicked().then_some(Action::Step(1)).or(action);
     }
     ui.add_space(2.0);
     theme::toggle(ui, "COLOUR THE FLAWS", &mut state.marks).on_hover_text("The print in grey, its flaws in yellow, orange and red");
     theme::toggle(ui, "LIST MINOR ONES AND GOOD JOINTS", &mut state.all);
-    fit_button(ui, status)
+    fit_button(ui, status).or(action)
 }
 
 /// Everything about the chosen entry.
@@ -529,7 +646,8 @@ fn row(ui: &mut Ui, name: &str, value: &str, severity: Option<Severity>, selecte
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
-fn lists(ui: &mut Ui, state: &mut State, found: &Inspection) -> Option<Action> {
+fn lists(ui: &mut Ui, state: &mut State, found: &Inspection, advanced: bool) -> Option<Action> {
+    let top = ui.cursor().min;
     let mut action = None;
     let items = state.items(&found.report);
     ui.spacing_mut().item_spacing.y = 2.0;
@@ -557,7 +675,9 @@ fn lists(ui: &mut Ui, state: &mut State, found: &Inspection) -> Option<Action> {
         if !items.iter().any(|i| matches!(i, Item::Joint(_))) {
             text(ui, "Every joint goes together.", tok::GOOD);
         }
-        tolerances(ui, &mut state.tolerances);
+        if advanced {
+            tolerances(ui, &mut state.tolerances);
+        }
     }
     ui.add_space(14.0);
     theme::eyebrow(ui, "FLAWS");
@@ -584,6 +704,7 @@ fn lists(ui: &mut Ui, state: &mut State, found: &Inspection) -> Option<Action> {
         ui.add_space(8.0);
         text(ui, "Nothing worth a look.", tok::GOOD);
     }
+    state.spot_at(ui, Spot::Flaws, Rect::from_min_max(top, Pos2::new(top.x + ui.available_width(), ui.min_rect().max.y)));
     action
 }
 
@@ -808,6 +929,58 @@ mod tests {
             stress_only.text().as_deref(),
             Some("This print is large: stress was followed in cells of 2.6 mm. Its small details are less certain.")
         );
+    }
+
+    /// The panel for a frame, with `events`; gives the action and whether `foot` was drawn.
+    fn frame(ctx: &egui::Context, state: &mut State, found: Option<&Inspection>, status: &Status, events: Vec<egui::Event>) -> Option<Action> {
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(m::LEFT_W, 900.0));
+        let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+        let (mut action, mut foot) = (None, false);
+        ctx.run_ui(input, |ui| action = panel(ui, state, found, status, false, &mut |_| foot = true).or(action.take()))
+            .drop_without_applying_deltas();
+        assert!(foot, "the end of the column is the caller's");
+        action
+    }
+
+    fn click(ctx: &egui::Context, state: &mut State, found: Option<&Inspection>, status: &Status, at: Pos2) -> Option<Action> {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(ctx, state, found, status, vec![egui::Event::PointerMoved(at)]);
+        frame(ctx, state, found, status, vec![button(true)]);
+        frame(ctx, state, found, status, vec![button(false)])
+    }
+
+    fn at(state: &State, spot: Spot) -> Option<Rect> {
+        state.spots.iter().find(|s| s.0 == spot).map(|s| s.1)
+    }
+
+    #[test]
+    fn the_panel_starts_a_check_and_shows_where_things_are() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut state = State::default();
+        let mut status = Status { loaded: true, simulated: false, busy: false, assembly: None, calibrated: None, progress: None };
+        frame(&ctx, &mut state, None, &status, Vec::new());
+        let button = at(&state, Spot::CheckButton).expect("a check button");
+        assert!(matches!(click(&ctx, &mut state, None, &status, button.center()), Some(Action::TurnOnSimulation)));
+        (status.simulated, status.busy, status.progress) = (true, true, Some(("SIMULATING".into(), 0.5)));
+        frame(&ctx, &mut state, None, &status, Vec::new());
+        assert!(state.spots.is_empty(), "spots are those of this frame");
+
+        (status.busy, status.progress) = (false, None);
+        let report = Report { findings: vec![finding(Severity::Severe, false)], joints: Vec::new() };
+        let found = Inspection { report, coarse: Coarse::default(), support: None, prints: Vec::new(), plans: Vec::new(), names: Vec::new() };
+        frame(&ctx, &mut state, Some(&found), &status, Vec::new());
+        assert!(at(&state, Spot::Verdict).is_some_and(|v| at(&state, Spot::Flaws).is_some_and(|f| f.min.y >= v.max.y)));
+    }
+
+    #[test]
+    fn the_counts_are_a_sentence() {
+        let report = |severities: &[Severity]| Report { findings: severities.iter().map(|s| finding(*s, false)).collect(), joints: Vec::new() };
+        let said = |s: &[Severity]| counts(&report(s), &Tolerances::default());
+        assert_eq!(said(&[Severity::Minor]), "No severe or moderate flaws.");
+        assert_eq!(said(&[Severity::Severe]), "1 severe flaw.");
+        assert_eq!(said(&[Severity::Moderate, Severity::Moderate]), "2 moderate flaws.");
+        assert_eq!(said(&[Severity::Severe, Severity::Moderate]), "1 severe and 1 moderate flaws.");
     }
 
     #[test]

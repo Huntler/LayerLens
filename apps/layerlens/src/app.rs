@@ -1144,6 +1144,12 @@ impl App {
         }
     }
 
+    /// The stage and the share done of the job that simulates the shown print.
+    fn check_progress(&self) -> Option<(String, f32)> {
+        let assembly = self.assembly.job.as_ref().map(|j| j.progress());
+        assembly.or_else(|| self.load.as_ref().map(|j| j.progress())).or_else(|| self.rebuild.as_ref().map(|j| j.progress()))
+    }
+
     fn left_inspect(&mut self, ui: &mut Ui) {
         let found = self.inspection();
         let status = inspect::Status {
@@ -1151,14 +1157,21 @@ impl App {
             simulated: self.sim.is_on(),
             busy: self.load.is_some() || self.rebuild.is_some() || self.assembly.job.is_some(),
             assembly: self.doc.as_ref().and_then(|d| d.assembly.as_ref()).map(|_| self.assembly.shown),
+            calibrated: None,
+            progress: self.check_progress(),
         };
-        match inspect::panel(ui, &mut self.inspect, found.as_deref(), &status) {
+        match inspect::panel(ui, &mut self.inspect, found.as_deref(), &status, false, &mut |_| ()) {
             Some(inspect::Action::Select(item)) => self.look_at(item),
             Some(inspect::Action::Step(by)) => self.look_further(by),
             Some(inspect::Action::TurnOnSimulation) => {
                 self.sim.switch(true);
                 self.sim_changed(true);
             }
+            Some(inspect::Action::StopSimulation) => {
+                self.sim.switch(false);
+                self.sim_changed(true);
+            }
+            Some(inspect::Action::Calibrate) => (self.page, self.calibrating) = (Page::Simulation, true),
             Some(inspect::Action::ShowAssembly) => self.show_assembly(true),
             None => {}
         }
@@ -2487,10 +2500,10 @@ impl App {
 
     fn left_optimize(&mut self, ui: &mut Ui) {
         let open = self.doc.as_ref().map(|d| (d.name.clone(), d.source.clone(), d.plate.unwrap_or(1)));
-        match optimize::panel(ui, &mut self.optimize, &open) {
+        match optimize::panel(ui, &mut self.optimize, &open, false, &mut |_| ()) {
             Some(optimize::Action::Choose) => self.choose_project(),
             Some(optimize::Action::Start) => {
-                self.optimize.start(open, crate::bambu::Bambu::find(), &self.sim.config, self.repaint.clone());
+                self.optimize.start(open, self.optimize.bambu(), &self.sim.config, self.repaint.clone());
             }
             Some(optimize::Action::Cancel) => {
                 if let Some(j) = &self.optimize.job {
