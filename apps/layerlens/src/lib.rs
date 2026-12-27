@@ -128,9 +128,16 @@ impl eframe::App for GuiApp {
     }
 }
 
+/// The window's and the taskbar's icon.
+fn window_icon() -> Option<egui::IconData> {
+    eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon/icon-256.png")).ok()
+}
+
 fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>, sim: sim::Sim) -> i32 {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("LayerLens")
+        // Linux desktops match the window to `layerlens.desktop` by this.
+        .with_app_id("layerlens")
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([1100.0, 640.0])
         .with_drag_and_drop(true);
@@ -138,6 +145,9 @@ fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>, sim: sim::Sim) -> i32 {
         viewport = viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false);
     } else {
         viewport = viewport.with_decorations(false);
+    }
+    if let Some(icon) = window_icon() {
+        viewport = viewport.with_icon(icon);
     }
     let mut wgpu_options = egui_wgpu::WgpuConfiguration::default();
     if let egui_wgpu::WgpuSetup::CreateNew(c) = &mut wgpu_options.wgpu_setup {
@@ -172,4 +182,13 @@ fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>, sim: sim::Sim) -> i32 {
     let title = if started.load(Ordering::Relaxed) { "LayerLens stopped" } else { "LayerLens couldn't start" };
     startup::report(title, &problem);
     2
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_window_icon_is_readable() {
+        let icon = super::window_icon().expect("a PNG");
+        assert_eq!((icon.width, icon.height), (256, 256));
+    }
 }

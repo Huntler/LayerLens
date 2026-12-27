@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>LayerLens</title>
+  <!-- A lens over printed layers: hard edges and one violet accent, as in the app. Paths only, so that
+       simple renderers draw it as browsers do. -->
+  <path d="M96 0 H928 A96 96 0 0 1 1024 96 V928 A96 96 0 0 1 928 1024 H96 A96 96 0 0 1 0 928 V96 A96 96 0 0 1 96 0 Z" fill="#121316"/>
+  <!-- The layers: the top one and the edges of two below it. -->
+  <polygon points="152,344 472,184 792,344 472,504" fill="#C4B5FD"/>
+  <polygon points="152,432 472,592 792,432 792,518 472,678 152,518" fill="#8B5CF6"/>
+  <polygon points="152,606 472,766 792,606 792,692 472,852 152,692" fill="#6D3FE0"/>
+  <!-- The lens: a halo that cuts it free from the layers, its ring and the handle. -->
+  <path fill="#121316" fill-rule="evenodd" d="M436 660 a224 224 0 1 0 448 0 a224 224 0 1 0 -448 0 Z M526 660 a134 134 0 1 0 268 0 a134 134 0 1 0 -268 0 Z"/>
+  <polygon points="742,828 828,742 980,894 894,980" fill="#121316"/>
+  <polygon points="764,806 806,764 940,898 898,940" fill="#F2F1EE"/>
+  <path fill="#F2F1EE" fill-rule="evenodd" d="M466 660 a194 194 0 1 0 388 0 a194 194 0 1 0 -388 0 Z M526 660 a134 134 0 1 0 268 0 a134 134 0 1 0 -268 0 Z"/>
+</svg>
