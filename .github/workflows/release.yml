@@ -1,0 +1,122 @@
+name: Release
+
+# A pushed v* tag builds the packages and publishes them as a GitHub Release. Started by hand on a tag it does
+# the same; on a branch it only builds, and the packages are kept as workflow artifacts.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: LayerLens
+          persist-credentials: false
+      - uses: ./LayerLens/.github/actions/engine
+      - id: version
+        working-directory: LayerLens
+        run: |
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then
+            packaging/check-version.sh "$GITHUB_REF_NAME"
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: check
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu 22.04: an old glibc, so the binaries also run on older distributions.
+          - name: linux
+            os: ubuntu-22.04
+          - name: macos
+            os: macos-15
+          - name: windows
+            os: windows-2025
+    defaults:
+      run:
+        shell: bash
+    env:
+      LAYERLENS_VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      # Windows runners would check out with CRLF line endings.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          path: LayerLens
+          persist-credentials: false
+      - uses: ./LayerLens/.github/actions/engine
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: LayerLens
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends desktop-file-utils appstream file
+      - run: LayerLens/packaging/${{ matrix.name }}/build.sh
+      - name: Validate the Linux metadata
+        if: runner.os == 'Linux'
+        run: |
+          share=LayerLens/target/stage/linux/usr/share
+          desktop-file-validate "$share/applications/layerlens.desktop"
+          appstreamcli validate --no-net "$share/metainfo/layerlens.appdata.xml"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: LayerLens/target/packages/*
+          if-no-files-found: error
+
+  publish:
+    needs: [check, build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          (cd packages && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          # The changelog section of this version.
+          awk -v v="$VERSION" '/^## /{on = ($2 == v || $2 == "[" v "]"); next} on' CHANGELOG.md > notes.md
+          flags=()
+          if [[ $VERSION == *-* ]]; then flags+=(--prerelease); fi
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" packages/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" packages/* --verify-tag \
+              --title "LayerLens $VERSION" --notes-file notes.md "${flags[@]}"
+          fi

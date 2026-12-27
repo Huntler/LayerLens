@@ -1,0 +1,22 @@
+name: Check out layerlens-engine
+description: >
+  Checks out the engine at the tag in ENGINE_REV next to LayerLens. Expects LayerLens in ./LayerLens;
+  puts the engine in ./layerlens-engine.
+runs:
+  using: composite
+  steps:
+    - id: rev
+      shell: bash
+      run: |
+        rev=$(tr -d '[:space:]' < LayerLens/ENGINE_REV)
+        if ! git ls-remote --exit-code https://github.com/Huntler/layerlens-engine "refs/tags/$rev" "refs/heads/$rev" > /dev/null; then
+          echo "::error::Huntler/layerlens-engine has no tag '$rev' (from ENGINE_REV). Create and push that tag in the engine, or change ENGINE_REV; then run this again."
+          exit 1
+        fi
+        echo "rev=$rev" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@v7
+      with:
+        repository: Huntler/layerlens-engine
+        ref: ${{ steps.rev.outputs.rev }}
+        path: layerlens-engine
+        persist-credentials: false
