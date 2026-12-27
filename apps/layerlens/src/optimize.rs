@@ -321,6 +321,7 @@ pub fn main(ui: &mut Ui, rect: Rect, state: &State) -> Option<Action> {
     ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
     theme::label(ui, &headline(state, &live), Type::Display(26), tok::INK_STRONG);
     text(ui, &explanation(state, &live), tok::MUTED);
+    text(ui, "The scores are estimates: no real print has confirmed them yet.", tok::WARN);
     ui.add_space(10.0);
     let (plot, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), (rect.height() * 0.38).max(150.0)), Sense::hover());
     chart(ui, plot, &live);

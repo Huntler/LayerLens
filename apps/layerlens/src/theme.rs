@@ -683,16 +683,17 @@ mod dropdown_tests {
     fn rows_with_the_same_labels_do_not_share_clicks() {
         let ctx = egui::Context::default();
         let mut picked = [None; 2];
-        let mut f = |ui: &mut Ui| {
-            ui.set_width(200.0);
-            for p in &mut picked {
-                if let Some(k) = cells(ui, &["A", "B"], None, true) {
-                    *p = Some(k);
+        {
+            let mut f = |ui: &mut Ui| {
+                ui.set_width(200.0);
+                for p in &mut picked {
+                    if let Some(k) = cells(ui, &["A", "B"], None, true) {
+                        *p = Some(k);
+                    }
                 }
-            }
-        };
-        click(&ctx, Pos2::new(150.0, 10.0), &mut f);
-        drop(f);
+            };
+            click(&ctx, Pos2::new(150.0, 10.0), &mut f);
+        }
         assert_eq!(picked, [Some(1), None]);
     }
 
@@ -701,14 +702,15 @@ mod dropdown_tests {
         let ctx = egui::Context::default();
         let mut value = 0usize;
         let opts = [0usize, 1, 2, 3];
-        let mut f = |ui: &mut Ui| {
-            ui.set_width(200.0);
-            dropdown(ui, "t", &mut value, &opts, |v| format!("OPTION {v}"));
-        };
-        // Open: click the closed dropdown (top of the root ui), then click the third option below it.
-        click(&ctx, Pos2::new(50.0, 10.0), &mut f);
-        click(&ctx, Pos2::new(50.0, 34.0 + 30.0 * 2.0 + 10.0), &mut f);
-        drop(f);
+        {
+            let mut f = |ui: &mut Ui| {
+                ui.set_width(200.0);
+                dropdown(ui, "t", &mut value, &opts, |v| format!("OPTION {v}"));
+            };
+            // Open: click the closed dropdown (top of the root ui), then click the third option below it.
+            click(&ctx, Pos2::new(50.0, 10.0), &mut f);
+            click(&ctx, Pos2::new(50.0, 34.0 + 30.0 * 2.0 + 10.0), &mut f);
+        }
         assert_eq!(value, 2);
     }
 
@@ -717,15 +719,16 @@ mod dropdown_tests {
         let ctx = egui::Context::default();
         let mut value = 1usize;
         let opts = [0usize, 1, 2, 3];
-        let mut f = |ui: &mut Ui| {
-            ui.set_width(200.0);
-            dropdown(ui, "t", &mut value, &opts, |v| format!("OPTION {v}"));
-        };
-        click(&ctx, Pos2::new(50.0, 10.0), &mut f);
-        click(&ctx, Pos2::new(350.0, 350.0), &mut f);
-        // Closed now: where the third option was is empty space.
-        click(&ctx, Pos2::new(50.0, 34.0 + 30.0 * 2.0 + 10.0), &mut f);
-        drop(f);
+        {
+            let mut f = |ui: &mut Ui| {
+                ui.set_width(200.0);
+                dropdown(ui, "t", &mut value, &opts, |v| format!("OPTION {v}"));
+            };
+            click(&ctx, Pos2::new(50.0, 10.0), &mut f);
+            click(&ctx, Pos2::new(350.0, 350.0), &mut f);
+            // Closed now: where the third option was is empty space.
+            click(&ctx, Pos2::new(50.0, 34.0 + 30.0 * 2.0 + 10.0), &mut f);
+        }
         assert_eq!(value, 1);
     }
 }
