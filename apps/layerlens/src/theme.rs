@@ -248,7 +248,7 @@ pub fn text(ui: &mut Ui, text: &str, color: Color32) -> Response {
 pub fn text_button(ui: &mut Ui, text: &str) -> Response {
     let size = text_size(ui, text, Type::Hud);
     let (rect, resp) = ui.allocate_exact_size(size + Vec2::new(0.0, 12.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
     let hot = resp.hovered() || resp.has_focus();
     let r = text_at(ui, rect.left_center(), Align2::LEFT_CENTER, text, Type::Hud, if hot { tok::INK_STRONG } else { tok::MUTED });
     if hot {
@@ -260,7 +260,7 @@ pub fn text_button(ui: &mut Ui, text: &str) -> Response {
 /// A box that leads to the next step of the work: a title, a line of text and an arrow.
 pub fn next(ui: &mut Ui, title: &str, text: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
     let hot = resp.hovered() || resp.has_focus();
     let p = ui.painter();
     p.rect_filled(rect, 0.0, tok::SUNKEN);
@@ -282,7 +282,7 @@ pub fn next(ui: &mut Ui, title: &str, text: &str) -> Response {
 /// A box to choose: a title and a text that wraps. `selected` has an accent border.
 pub fn card(ui: &mut Ui, size: Vec2, title: &str, text: &str, selected: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, title));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, title));
     let hot = resp.hovered() || resp.has_focus();
     ui.painter().rect_filled(rect, 0.0, tok::SUNKEN);
     let line = match (selected, hot) {
@@ -311,6 +311,7 @@ pub fn steps(ui: &mut Ui, names: &[&str], selected: Option<usize>) -> Option<usi
 pub fn hud(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let g = ui.painter().layout_job(job(text, Type::Hud, color));
     let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
     ui.painter().galley(rect.min, g, color);
     resp
 }
@@ -319,6 +320,7 @@ pub fn hud(ui: &mut Ui, text: &str, color: Color32) -> Response {
 pub fn label(ui: &mut Ui, text: &str, ty: Type, color: Color32) -> Response {
     let g = ui.painter().layout_job(job(text, ty, color));
     let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
     ui.painter().galley(rect.min, g, color);
     resp
 }
@@ -328,6 +330,7 @@ pub fn button(ui: &mut Ui, text: &str, primary: bool, enabled: bool, min_width: 
     let ts = text_size(ui, text, Type::Label);
     let size = Vec2::new((ts.x + 2.0 * m::BUTTON_PAD).max(min_width), m::CONTROL_H);
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
     let hot = enabled && (resp.hovered() || resp.has_focus());
     let p = ui.painter();
     let (fill, fg, stroke) = if primary {
@@ -364,6 +367,7 @@ pub fn cells(ui: &mut Ui, options: &[&str], selected: Option<usize>, fill: bool)
         let id = row.id.with(i);
         let resp = ui.interact(r, id, Sense::click());
         let sel = selected == Some(i);
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, sel, o));
         let (fill_c, fg) = if sel {
             (tok::INVERT_BG, tok::INVERT_FG)
         } else if resp.hovered() {
@@ -430,6 +434,7 @@ pub fn slider(ui: &mut Ui, id_salt: &str, value: &mut f32, range: std::ops::Rang
     if *value != old {
         resp.mark_changed();
     }
+    resp.widget_info(|| egui::WidgetInfo::slider(true, f64::from(*value), id_salt));
     let _ = id;
     let p = ui.painter();
     let cy = rect.center().y;
@@ -445,7 +450,8 @@ pub fn slider(ui: &mut Ui, id_salt: &str, value: &mut f32, range: std::ops::Rang
 
 /// Label left (muted), value right (accent when it differs from the default).
 pub fn param_row(ui: &mut Ui, label: &str, value: &str, differs: bool) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{label} {value}")));
     text_at(ui, rect.left_center(), Align2::LEFT_CENTER, label, Type::Hud, tok::MUTED);
     text_at(ui, rect.right_center(), Align2::RIGHT_CENTER, value, Type::Mono, if differs { tok::ACCENT_INK } else { tok::INK });
 }
@@ -456,6 +462,7 @@ pub fn readout(ui: &mut Ui, label: &str, value: &str, value_color: Color32) -> R
     text_at(ui, rect.left_center(), Align2::LEFT_CENTER, label, Type::Hud, tok::FAINT);
     let vw = rect.width() - text_size(ui, label, Type::Hud).x - 12.0;
     let v = truncated(ui, value, Type::Hud, vw.max(20.0));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{label} {value}")));
     text_at(ui, rect.right_center(), Align2::RIGHT_CENTER, &v, Type::Hud, value_color);
     resp
 }
@@ -467,6 +474,7 @@ pub fn advanced_switch(ui: &mut Ui, rect_right: Pos2, open: &mut bool, tuned: bo
     let r = Rect::from_min_size(Pos2::new(rect_right.x - size.x, rect_right.y - size.y * 0.5), size);
     let resp = ui.interact(r.expand(4.0), ui.scope_id().with(("adv", rect_right.y as i32)), Sense::click());
     let c = if resp.hovered() || *open { tok::INK_STRONG } else { tok::FAINT };
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, *open, text));
     text_at(ui, r.min, Align2::LEFT_TOP, text, Type::Hud, c);
     if !*open && tuned {
         ui.painter().rect_filled(Rect::from_center_size(Pos2::new(r.min.x - 8.0, r.center().y), Vec2::splat(3.0)), 0.0, tok::ACCENT);
@@ -589,6 +597,7 @@ pub fn draw_icon(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
 /// A 34 × 34 icon button, outlined, inverting on hover.
 pub fn icon_button(ui: &mut Ui, icon: Icon, tooltip: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(m::CONTROL_H), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
     let hot = resp.hovered();
     ui.painter().rect_filled(rect, 0.0, if hot { tok::INVERT_BG } else { tok::BG });
     ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, tok::LINE_STRONG), StrokeKind::Inside);
@@ -624,6 +633,7 @@ pub fn toggle(ui: &mut Ui, text: &str, on: &mut bool) -> Response {
         *on = !*on;
         resp.mark_changed();
     }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *on, text));
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -636,6 +646,7 @@ pub fn dropdown<T: PartialEq + Copy>(ui: &mut Ui, id_salt: &str, value: &mut T, 
     if resp.clicked() {
         open = !open;
     }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ComboBox, true, open, label(value)));
     let hot = resp.hovered() || open;
     ui.painter().rect_filled(rect, 0.0, if hot { tok::SUNKEN } else { tok::BG });
     ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, if open { tok::ACCENT } else { tok::LINE_STRONG }), StrokeKind::Inside);
@@ -663,6 +674,7 @@ pub fn dropdown<T: PartialEq + Copy>(ui: &mut Ui, id_salt: &str, value: &mut T, 
                 for o in options {
                     let (r, ir) = ui.allocate_exact_size(Vec2::new(w - 2.0, m::CONTROL_H - 4.0), Sense::click());
                     let sel = o == value;
+                    ir.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, sel, label(o)));
                     let fill = if sel {
                         tok::INVERT_BG
                     } else if ir.hovered() {
