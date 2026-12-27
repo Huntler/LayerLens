@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.0-rc.3
+
+The simulation calculates how the melt flows, instead of laying lines by rules. Built with
+[layerlens-engine](https://github.com/Huntler/layerlens-engine) v0.1.0-rc.3.
+
+### New
+
+- Three simulations in the settings: ACCURATE (the new one, and the default), BALANCED (the one of rc.2) and QUICK.
+- MELT in the advanced settings of the simulation: size of the nozzle's face, length of the melt zone, fineness of the flow, stiffness of
+  the printer in z, and how much of the filament really arrives.
+- The filament in the G-code decides how much plastic comes out: too high or too low a flow ratio shows in the print.
+
+### Known limits
+
+- ACCURATE is slow: minutes for a small print, hours for a large one. Making it faster is planned for the next version. BALANCED takes as
+  long as before.
+- IMPROVE compares its versions with BALANCED.
+
 ## 0.1.0-rc.2
 
 A new user interface, made for people who print and do not want to learn a renderer first. Built with the same engine as rc.1.
