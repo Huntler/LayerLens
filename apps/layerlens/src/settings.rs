@@ -52,6 +52,7 @@ struct Shortcut {
     shown: &'static str,
     does: &'static str,
     /// The keys behind `shown`; none for the mouse.
+    #[cfg_attr(not(test), allow(dead_code))]
     keys: &'static [Key],
 }
 

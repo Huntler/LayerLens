@@ -1,7 +1,6 @@
 //! The picture of the print and the controls around it.
 
 use egui::{Align2, Pos2, Rect, Sense, Ui, Vec2};
-use layerlens_render::Camera;
 
 use super::{App, Page, Tab};
 use crate::calibrate;
@@ -72,6 +71,8 @@ impl App {
             self.corner_buttons(ui, img_rect);
         } else if self.assembly.shown {
             theme::text_at(ui, img_rect.center(), Align2::CENTER_CENTER, "Reading the plates…", Type::Display(26), tok::INK_STRONG);
+        } else if self.page == Page::Improve {
+            theme::text_at(ui, img_rect.center(), Align2::CENTER_CENTER, "Choose a project at the left", Type::Display(26), tok::INK_STRONG);
         }
         // Hint line.
         let hint = match (self.page, self.inspect.selected) {
@@ -131,7 +132,7 @@ impl App {
         let c = &mut c;
         let on = self.sim.is_on();
         let start = c.cursor().min;
-        let hints = ["The print as the slicer planned it", "The print as your printer would really make it, flaws included"];
+        let hints = ["The print as the slicer planned it", "The print as a printer would lay it down, flaws included"];
         let picked = theme::cells_with_hints(c, &["AS SLICED", "AS PRINTED"], &hints, Some(usize::from(on)), false);
         self.mark(c, Spot::AsPrinted, Rect::from_two_pos(start, c.min_rect().max));
         if let Some(i) = picked
@@ -165,7 +166,7 @@ impl App {
             self.save_image();
         }
         if theme::icon_button(&mut c, Icon::Fit, "See the whole print (Home)").clicked() {
-            self.camera = Camera::hero_for(&self.setting.def);
+            self.reset_view();
         }
     }
 }

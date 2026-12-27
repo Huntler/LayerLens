@@ -63,7 +63,7 @@ pub static IMPROVE: Tour = Tour {
 pub static PHOTO: Tour = Tour {
     id: "photo",
     steps: &[
-        at(Spot::Scenes, "Pick a place", "Put your print on a table, a shelf or in a studio. Just click to try."),
+        at(Spot::Scenes, "Pick a place", "A studio, an open book, the print bed or a workbench. Just click to try."),
         at(Spot::Light, "Light", "Turn the lamp around your print. Side light shows the fine lines best."),
         at(Spot::Lens, "Camera", "Zoom like with a real camera and blur the background. Small changes go a long way."),
         at(Spot::SaveImage, "Save the picture", "This makes a clean image file to share. A large one takes a little longer."),

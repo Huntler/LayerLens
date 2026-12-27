@@ -60,10 +60,15 @@ impl App {
         let first = self.catalog.get("studio").or_else(|| self.catalog.all().first().cloned());
         self.setting = first.map(Setting::new).unwrap_or_default();
         self.light = Light::default();
+        self.reset_view();
+        self.push_setting();
+    }
+
+    /// The camera back to where it sees everything.
+    pub(super) fn reset_view(&mut self) {
         self.camera = match &self.doc {
             Some(doc) if !self.assembly.shown => Camera::hero(&doc.scene),
             _ => Camera::hero_for(&self.setting.def),
         };
-        self.push_setting();
     }
 }

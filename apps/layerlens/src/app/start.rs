@@ -3,7 +3,6 @@
 use egui::Ui;
 
 use super::{App, Page};
-use crate::tour::Spot;
 use crate::welcome::{self, Action, Sample};
 
 impl App {
@@ -66,10 +65,5 @@ impl App {
             self.sim.config.printer.kinematics = first.printer;
             self.sim_changed(false);
         }
-    }
-
-    /// The elements a page of its own drew, for the tutorials.
-    pub(super) fn mark_all(&mut self, ui: &Ui, spots: &[(Spot, egui::Rect)]) {
-        spots.iter().for_each(|(spot, rect)| self.mark(ui, *spot, *rect));
     }
 }
