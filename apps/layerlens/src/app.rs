@@ -1708,8 +1708,10 @@ impl App {
             egui::Key::Num8,
             egui::Key::Num9,
         ];
+        // The calibration picks its pictures with the number keys.
+        let judging = self.page == Page::Printer && self.calibrating;
         for (k, def) in keys.into_iter().zip(self.catalog.all().to_vec()) {
-            if pressed(k) {
+            if !judging && pressed(k) {
                 self.set_scene(def);
             }
         }
@@ -1785,8 +1787,26 @@ impl App {
 
     fn left_simulation(&mut self, ui: &mut Ui) {
         let was_on = self.sim.is_on();
-        if simulator::panel(ui, ui.max_rect(), &mut self.sim, &mut self.sim_edit, &mut self.calibrating) {
+        let advanced = self.advanced();
+        let (mut spots, mut switch) = (Vec::new(), false);
+        let panel = simulator::Panel {
+            sim: &mut self.sim,
+            edit: &mut self.sim_edit,
+            calibrating: &mut self.calibrating,
+            wizard: &mut self.wizard,
+            prefs: &mut self.prefs.prefs,
+            advanced,
+            spots: &mut spots,
+            foot: &mut |ui| switch = App::mode_button(ui, advanced, false),
+        };
+        if simulator::panel(ui, ui.max_rect(), panel) {
             self.sim_changed(was_on);
+        }
+        for (spot, rect) in spots {
+            self.mark(ui, spot, rect);
+        }
+        if switch {
+            self.prefs.prefs.advanced = !advanced;
         }
     }
 

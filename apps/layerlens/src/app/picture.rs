@@ -16,7 +16,7 @@ impl App {
             self.picture_row(ui, row);
         }
         if calibrating {
-            if calibrate::show(ui, full, &mut self.wizard, &mut self.sim.config) {
+            if calibrate::show(ui, full, &mut self.wizard, &mut self.calibrating, &mut self.sim.config, &mut self.prefs.prefs) {
                 self.sim.switch(true);
                 self.sim_changed(true);
                 self.calibrating = false;
@@ -76,7 +76,9 @@ impl App {
         }
         // Hint line.
         let hint = match (self.page, self.inspect.selected) {
-            (Page::Check, None) if self.inspection().is_some() && self.sim.is_on() => "CLICK A RING TO LOOK AT IT · POINT AT A LINE TO MEASURE IT · DRAG TO TURN · SCROLL TO ZOOM",
+            (Page::Check, None) if self.inspection().is_some() && self.sim.is_on() => {
+                "CLICK A RING TO LOOK AT IT · POINT AT A LINE TO MEASURE IT · DRAG TO TURN · SCROLL TO ZOOM"
+            }
             (Page::Check, Some(_)) => "N / P NEXT AND PREVIOUS · X CUTS IT OPEN · ESC GOES BACK · POINT AT A LINE TO MEASURE IT",
             (Page::Photo, _) => "DRAG TO TURN · RIGHT-DRAG TO MOVE · SCROLL TO ZOOM · SHIFT-DRAG MOVES THE LIGHT · ALT-CLICK FOCUSES",
             _ => "DRAG TO TURN · RIGHT-DRAG TO MOVE · SCROLL TO ZOOM · DOUBLE-CLICK TO RESET",
