@@ -377,7 +377,7 @@ fn nothing_yet(ui: &mut Ui, state: &mut State, status: &Status) -> Option<Action
     } else if !status.simulated {
         heading(ui, "Will it print well?", tok::INK_STRONG);
         let what = "LayerLens lays down every line like a real printer and shows what goes wrong: plastic that falls, \
-                    strings, gaps, lifted corners. This takes seconds to two minutes.";
+                    strings, gaps, lifted corners. This takes seconds to hours, depending on the size and the method.";
         text(ui, what, tok::MUTED);
         ui.add_space(6.0);
         action = check_button(ui, state);
