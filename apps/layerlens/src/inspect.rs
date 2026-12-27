@@ -377,6 +377,8 @@ fn summary(ui: &mut Ui, state: &mut State, found: &Inspection, status: &Status) 
     if let Some(holds) = found.support {
         theme::readout(ui, "SUPPORTS HOLD BY", &format!("{:.0} % OF SOLID", holds * 100.0), tok::MUTED);
     }
+    // Said where the verdicts are read, not only in the documentation.
+    text(ui, "The limits are estimates: no real print has confirmed them yet.", tok::WARN);
     if let Some(large) = found.coarse.text() {
         text(ui, &large, tok::MUTED);
     }
