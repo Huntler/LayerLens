@@ -118,6 +118,8 @@ struct Stage {
     /// Time passes as on the clock (for scripts), not one sixtieth of a second per frame.
     real_time: bool,
     last: Instant,
+    /// The keys held in the last frame.
+    modifiers: Modifiers,
     output: Option<egui::FullOutput>,
     /// The controls of the last frame, from top to bottom; only when accessibility is on.
     nodes: Vec<Node>,
@@ -145,12 +147,29 @@ impl Stage {
         }
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(size[0] as f32, size[1] as f32));
         let ppp = scale.max(0.5);
-        Ok(Stage { ctx, rs, app, screen, ppp, frame: 0, time: 10.0, real_time, last: Instant::now(), output: None, nodes: Vec::new() })
+        Ok(Stage {
+            ctx,
+            rs,
+            app,
+            screen,
+            ppp,
+            frame: 0,
+            time: 10.0,
+            real_time,
+            last: Instant::now(),
+            modifiers: Modifiers::default(),
+            output: None,
+            nodes: Vec::new(),
+        })
     }
 
     /// Draws one frame with this input. Returns the CPU time the UI took.
     fn frame(&mut self, mut events: Vec<egui::Event>, modifiers: Modifiers) -> Duration {
-        events.insert(0, egui::Event::ModifiersChanged(modifiers));
+        // egui asks for another frame after every event, so without a change there must be none.
+        if modifiers != self.modifiers {
+            events.insert(0, egui::Event::ModifiersChanged(modifiers));
+            self.modifiers = modifiers;
+        }
         self.time = if self.real_time {
             // No longer step than a tenth of a second, so a slow frame does not turn a click into a long press.
             self.time + self.last.elapsed().as_secs_f64().clamp(1.0 / 60.0, 0.1)
@@ -456,7 +475,7 @@ pub fn run_script(file: Option<PathBuf>, script: &Path, out: &Path, shot: Shot) 
             return Err((EXIT_INPUT, format!("line {line}: {e} ({saved})")));
         }
     }
-    stage.app.save_settings();
+    stage.app.close();
     println!("OK, {} steps", steps.len());
     Ok(())
 }
@@ -594,6 +613,10 @@ impl Stage {
             if self.app.export_progress().is_some() || self.app.optimize.job.is_some() {
                 std::thread::sleep(Duration::from_millis(16));
             }
+        }
+        if quiet < 2 {
+            let causes: Vec<String> = self.ctx.repaint_causes().iter().map(|c| c.to_string()).collect();
+            println!("not settled after {seconds} s: {}", causes.join(", "));
         }
     }
 

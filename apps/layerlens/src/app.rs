@@ -529,7 +529,8 @@ impl App {
     fn finish_load(&mut self, l: Loaded) {
         self.look_away();
         if let Some(p) = self.current_path.clone().filter(|p| !welcome::is_sample(p)) {
-            self.prefs.prefs.opened(&p);
+            // The next start may be in another folder.
+            self.prefs.prefs.opened(&std::path::absolute(&p).unwrap_or(p));
         }
         // Another plate of the same project keeps the assembly.
         if self.doc.as_ref().is_none_or(|d| *d.source != *l.source) {
@@ -694,6 +695,27 @@ impl App {
             self.apply_kept(&k);
         }
         self.keeper.start_from(self.camera_settings());
+    }
+
+    /// The end of the program: everything is kept, and nothing works on any more.
+    pub fn close(&mut self) {
+        self.save_settings();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        if let Some(j) = &self.export {
+            j.stop(until);
+        }
+        if let Some(j) = &self.load {
+            j.stop(until);
+        }
+        if let Some(j) = &self.rebuild {
+            j.stop(until);
+        }
+        if let Some(j) = &self.assembly.job {
+            j.stop(until);
+        }
+        if let Some(j) = &self.optimize.job {
+            j.stop(until);
+        }
     }
 
     /// Writes the kept camera settings and the settings of the app if they changed.

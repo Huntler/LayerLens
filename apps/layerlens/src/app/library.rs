@@ -8,19 +8,18 @@ use crate::theme::{self, Type, m, tok};
 
 impl App {
     pub(super) fn left_library(&mut self, ui: &mut Ui) {
+        let margin = Frame::NONE.inner_margin(egui::Margin::symmetric(m::MARGIN as i8, 0));
+        let added = margin.show(ui, |ui| self.library_tools(ui)).inner;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            Frame::NONE.inner_margin(egui::Margin::symmetric(m::MARGIN as i8, 0)).show(ui, |ui| {
+            margin.show(ui, |ui| {
                 ui.set_width(m::LEFT_W - 2.0 * m::MARGIN);
-                ui.add_space(18.0);
-                if theme::button(ui, "BACK TO THE PRINT", false, true, ui.available_width()).clicked() {
-                    self.page = Page::Preview;
-                }
-                ui.add_space(14.0);
-                theme::eyebrow(ui, "LIBRARY");
-                ui.add_space(12.0);
                 for (i, f) in self.library.filaments.clone().iter().enumerate() {
                     let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
                     let sel = i == self.lib_sel;
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, sel, &f.name));
+                    if sel && added {
+                        resp.scroll_to_me(None);
+                    }
                     let marked = self.lib_marked.contains(&i);
                     if sel || marked {
                         ui.painter().rect_filled(r, 0.0, tok::SUNKEN);
@@ -59,43 +58,55 @@ impl App {
                     }
                     resp.on_hover_cursor(CursorIcon::PointingHand);
                 }
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if theme::button(ui, "NEW", false, true, 0.0).clicked() {
-                        self.library.filaments.push(Filament::from_color("New filament", [200, 200, 200]));
-                        self.lib_sel = self.library.filaments.len() - 1;
-                        self.lib_hex = "#C8C8C8".into();
-                        self.lib_marked.clear();
-                        self.lib_dirty = true;
-                    }
-                    if theme::button(ui, "DELETE", false, !self.library.filaments.is_empty(), 0.0).clicked() && !self.library.filaments.is_empty() {
-                        self.library.filaments.remove(self.lib_sel.min(self.library.filaments.len() - 1));
-                        self.lib_sel = self.lib_sel.saturating_sub(1);
-                        self.lib_marked.clear();
-                        self.lib_dirty = true;
-                    }
-                });
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if theme::button(ui, "IMPORT", false, true, 0.0).clicked() {
-                        self.import_dialog();
-                    }
-                    let n = self.lib_marked.len().max(1);
-                    let label = if n > 1 { format!("EXPORT {n}") } else { "EXPORT".to_string() };
-                    if theme::button(ui, &label, false, !self.library.filaments.is_empty(), 0.0).clicked() {
-                        self.export_library();
-                    }
-                });
-                ui.add_space(6.0);
-                let hint = if self.is_mac {
-                    "⌘-click or Shift-click chooses several to export."
-                } else {
-                    "Ctrl-click or Shift-click chooses several to export."
-                };
-                theme::label(ui, hint, Type::Body, tok::FAINT);
                 ui.add_space(24.0);
             });
         });
+    }
+
+    /// What can be done with the library. It stays in place above the list. True when a filament was added.
+    fn library_tools(&mut self, ui: &mut Ui) -> bool {
+        ui.set_width(m::LEFT_W - 2.0 * m::MARGIN);
+        ui.add_space(18.0);
+        if theme::button(ui, "BACK TO THE PRINT", false, true, ui.available_width()).clicked() {
+            self.page = Page::Preview;
+        }
+        ui.add_space(14.0);
+        theme::eyebrow(ui, "LIBRARY");
+        ui.add_space(12.0);
+        let mut added = false;
+        ui.horizontal(|ui| {
+            if theme::button(ui, "NEW", false, true, 0.0).clicked() {
+                self.library.filaments.push(Filament::from_color("New filament", [200, 200, 200]));
+                self.lib_sel = self.library.filaments.len() - 1;
+                self.lib_hex = "#C8C8C8".into();
+                self.lib_marked.clear();
+                self.lib_dirty = true;
+                added = true;
+            }
+            if theme::button(ui, "DELETE", false, !self.library.filaments.is_empty(), 0.0).clicked() && !self.library.filaments.is_empty() {
+                self.library.filaments.remove(self.lib_sel.min(self.library.filaments.len() - 1));
+                self.lib_sel = self.lib_sel.saturating_sub(1);
+                self.lib_marked.clear();
+                self.lib_dirty = true;
+            }
+        });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if theme::button(ui, "IMPORT", false, true, 0.0).clicked() {
+                self.import_dialog();
+            }
+            let n = self.lib_marked.len().max(1);
+            let label = if n > 1 { format!("EXPORT {n}") } else { "EXPORT".to_string() };
+            if theme::button(ui, &label, false, !self.library.filaments.is_empty(), 0.0).clicked() {
+                self.export_library();
+            }
+        });
+        ui.add_space(6.0);
+        let hint =
+            if self.is_mac { "⌘-click or Shift-click chooses several to export." } else { "Ctrl-click or Shift-click chooses several to export." };
+        theme::label(ui, hint, Type::Body, tok::FAINT);
+        ui.add_space(8.0);
+        added
     }
 
     pub(super) fn main_library(&mut self, ui: &mut Ui) {

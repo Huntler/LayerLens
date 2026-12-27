@@ -130,7 +130,7 @@ impl eframe::App for GuiApp {
     }
 
     fn on_exit(&mut self) {
-        self.app.save_settings();
+        self.app.close();
     }
 }
 

@@ -335,10 +335,10 @@ impl App {
         if changed {
             self.push_filaments();
         }
-        self.mark(ui, Spot::Filaments, Rect::from_two_pos(start, ui.min_rect().max));
         if theme::button(ui, "MANAGE FILAMENTS", false, true, ui.available_width()).on_hover_text("Your library of filaments").clicked() {
             self.page = Page::Filaments;
         }
+        self.mark(ui, Spot::Filaments, Rect::from_two_pos(start, ui.min_rect().max));
         self.section_end(ui);
     }
 }

@@ -351,7 +351,7 @@ fn may_change(ui: &mut Ui, state: &mut State, of_supports: bool) {
 }
 
 /// The versions of the quick, the normal and the thorough search.
-const LOOKS: [u32; 3] = [8, 14, 30];
+const LOOKS: [u32; 3] = [10, 30, 60];
 
 /// What matters.
 fn goals(ui: &mut Ui, state: &mut State) {

@@ -286,7 +286,7 @@ impl Guide {
     /// that it does not jump when its size is known.
     fn body(&mut self, ctx: &egui::Context, tour: &'static Tour, step: &Step, pos: Pos2) -> Act {
         let measured = self.measured;
-        let count = format!("{} OF {}", self.index + 1, tour.steps.len());
+        let count = if tour.steps.len() > 1 { format!("{} OF {}", self.index + 1, tour.steps.len()) } else { "TIP".to_string() };
         let (first, last) = (self.index == 0, self.index + 1 == tour.steps.len());
         let frame = Frame::NONE
             .fill(tok::BG)
