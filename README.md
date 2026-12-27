@@ -6,8 +6,7 @@ seams, colour layering and filament translucency, in a studio, on an open book o
 a workbench cutting mat.
 
 This is the app: GUI, command line, `.lens` scene files, and the bed and workbench scenes. Simulation and rendering are in
-[`layerlens-engine`](../layerlens-engine), which also holds the design ([SPEC.md](../layerlens-engine/SPEC.md),
-[DECISIONS.md](../layerlens-engine/DECISIONS.md)) and the demo prints.
+[`layerlens-engine`](../layerlens-engine), which also holds the demo prints.
 
 ## Build
 

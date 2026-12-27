@@ -1,4 +1,4 @@
-//! Design language (§14): colour tokens, type, metrics and the hand-drawn components.
+//! Design language: colour tokens, type, metrics and the hand-drawn components.
 //! Widgets read tokens; nothing hard-codes a colour.
 
 use egui::text::LayoutJob;

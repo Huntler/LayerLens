@@ -1,4 +1,4 @@
-# Print bed (§8.3): the print at its real G-code position on a 256 × 256 mm plate.
+# Print bed: the print at its real G-code position on a 256 × 256 mm plate.
 label = "BED"
 description = "The print bed, with the print where the G-code put it."
 order = 3

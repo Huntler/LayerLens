@@ -2316,7 +2316,7 @@ impl App {
             }
             rc.add_space(12.0);
         }
-        // Scenes: cells for up to four, a dropdown beyond that (§14.4).
+        // Scenes: cells for up to four, a dropdown beyond that.
         let defs: Vec<std::sync::Arc<SettingDef>> = self.catalog.all().to_vec();
         let ksel = defs.iter().position(|d| d.id == self.setting.id());
         if defs.len() <= 4 {

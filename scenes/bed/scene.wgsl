@@ -1,4 +1,4 @@
-// Print bed (§8.3): a 256 × 256 mm plate at z = 0 with the print at its real G-code position, a dark frame around
+// Print bed: a 256 × 256 mm plate at z = 0 with the print at its real G-code position, a dark frame around
 // it and a soft dark enclosure behind (the gradient background).
 
 const M_PLATE: u32 = 1u;
