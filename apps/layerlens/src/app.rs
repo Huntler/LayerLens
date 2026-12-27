@@ -2709,7 +2709,8 @@ impl App {
             ui.vertical(|ui| {
                 theme::hud(ui, "LAYER WEDGE", tok::MUTED);
                 let f = self.library.filaments[i].clone();
-                let cell = 30.0;
+                // Twelve layers have to fit beside the editor, in the smallest window too.
+                let cell = (ui.available_width() / 12.0).floor().min(30.0);
                 for (label, under) in [("OVER BLACK", [0.0f32; 3]), ("OVER WHITE", [1.0f32; 3])] {
                     theme::hud(ui, label, tok::FAINT);
                     let (r, _) = ui.allocate_exact_size(Vec2::new(cell * 12.0, cell), Sense::hover());
@@ -2733,7 +2734,8 @@ impl App {
                         tok::FAINT,
                     );
                 }
-                theme::label(ui, "Layers of 0.20 mm, computed with the optics model.", Type::Body, tok::FAINT);
+                let note = egui::RichText::new("Layers of 0.20 mm, computed with the optics model.").font(Type::Body.font()).color(tok::FAINT);
+                ui.add(egui::Label::new(note).wrap());
             });
         });
     }
