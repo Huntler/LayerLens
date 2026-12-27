@@ -11,4 +11,8 @@ The variable fonts are shipped in assets/fonts/. assets/fonts/static/ holds stat
 with fontTools (Archivo at weight 620 / width 118%, Inter 400/500/600 at optical size 14, Geist Mono 400/500/700),
 because egui renders only a variable font's default instance.
 
+The pictures in assets/calibration/ are renders of "Ultimate 3D Printer Test Plate" by Sigala3D, a remix of "All In One 3D Printer
+test" by majda107 (https://www.thingiverse.com/thing:2656594). Both models are licensed under CC BY
+(https://creativecommons.org/licenses/by/4.0/). The models were sliced, and the pictures show simulated prints of them.
+
 The binary also contains LayerLens Engine and EB Garamond, see NOTICE in the layerlens-engine repository.
