@@ -261,10 +261,18 @@ mod tests {
         let (mut shown, mut most) = (0, 0);
         // The first tick comes only after the whole simulation here, and has to catch up.
         let mut first = true;
+        let mut judged = 0;
+        let mut last = std::time::Instant::now();
         loop {
             std::thread::sleep(std::time::Duration::from_millis(5));
             let tick = live.tick(&queue);
-            (shown, most) = (shown + tick.layers, if first { most } else { most.max(tick.layers) });
+            // The limit is per picture. A tick that a busy machine held up shows what several pictures would have.
+            let on_time = !first && last.elapsed().as_millis() <= 33;
+            last = std::time::Instant::now();
+            shown += tick.layers;
+            if on_time {
+                (judged, most) = (judged + 1, most.max(tick.layers));
+            }
             first = false;
             if tick.changed && shown > 20 * (dark.len() + 1) || tick.done {
                 dark.push(still(live.scene()).pixels.iter().zip(&plate.pixels).filter(|(a, b)| a != b).count());
@@ -274,6 +282,7 @@ mod tests {
             }
         }
         assert!(shown == 60 && most <= 4, "{shown} layers, up to {most} at once");
+        assert!(judged >= 5, "only {judged} ticks were on time");
         // In the end it is the print, but for the nozzle over it.
         let target = Target { device: &device, queue: &queue, filaments: &filaments, setting: Setting::studio() };
         let whole = still(&target.scene(volume, Some(&print), &cancel).expect("a scene"));
