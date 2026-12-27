@@ -32,7 +32,7 @@ layerlens inspect <file> [--plate N | --assembly] [--sim CONFIG.json] [--no-sim]
 layerlens optimize <project.3mf> --out better.gcode.3mf [--plate N] [--smooth PERCENT] [--strength PERCENT] [--time PERCENT] [--support PERCENT]
     [--settings outer_wall_speed,seam_position,...] [--tries N] [--seeds N] [--sim CONFIG.json]
     find slicer settings that print a plate better (needs Bambu Studio, which slices every version)
-layerlens screenshot [file] --out ui.png [--size WxH] [--page view|filaments|camera|simulation|calibrate|inspect|optimize] [--item N] [--step N] [--advanced] [--scale S] [--saving] [--quit]
+layerlens screenshot [file] --out ui.png [--size WxH] [--page preview|check|improve|photo|printer|calibrate|filaments] [--item N] [--step N] [--advanced] [--scale S] [--saving] [--quit]
     [--sim CONFIG.json] [--no-sim] [--assembly]
 
 --assembly shows all printed parts of a .gcode.3mf put together; --plate, --rotate, --max-layer and --resolution do not apply.
@@ -957,13 +957,13 @@ pub fn screenshot(a: &[String]) -> i32 {
         return EXIT_INPUT;
     };
     let size = args.get("--size").and_then(parse_size).unwrap_or([1440, 900]);
-    let page = match args.get("--page").unwrap_or("view") {
+    let page = match args.get("--page").unwrap_or("preview") {
         "filaments" => crate::app::Page::Filaments,
-        "camera" => crate::app::Page::Camera,
-        "inspect" => crate::app::Page::Inspect,
-        "optimize" => crate::app::Page::Optimize,
-        "simulation" | "simulator" | "calibrate" => crate::app::Page::Simulation,
-        _ => crate::app::Page::View,
+        "photo" | "camera" => crate::app::Page::Photo,
+        "check" | "inspect" => crate::app::Page::Check,
+        "improve" | "optimize" => crate::app::Page::Improve,
+        "printer" | "simulation" | "simulator" | "calibrate" => crate::app::Page::Printer,
+        _ => crate::app::Page::Preview,
     };
     let calibrating = args.get("--page").is_some_and(|p| p == "calibrate");
     let step = args.get("--step").and_then(|s| s.parse().ok()).unwrap_or(0);

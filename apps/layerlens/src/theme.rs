@@ -248,7 +248,7 @@ pub fn text(ui: &mut Ui, text: &str, color: Color32) -> Response {
 pub fn text_button(ui: &mut Ui, text: &str) -> Response {
     let size = text_size(ui, text, Type::Hud);
     let (rect, resp) = ui.allocate_exact_size(size + Vec2::new(0.0, 12.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
     let hot = resp.hovered() || resp.has_focus();
     let r = text_at(ui, rect.left_center(), Align2::LEFT_CENTER, text, Type::Hud, if hot { tok::INK_STRONG } else { tok::MUTED });
     if hot {
@@ -260,7 +260,7 @@ pub fn text_button(ui: &mut Ui, text: &str) -> Response {
 /// A box that leads to the next step of the work: a title, a line of text and an arrow.
 pub fn next(ui: &mut Ui, title: &str, text: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
     let hot = resp.hovered() || resp.has_focus();
     let p = ui.painter();
     p.rect_filled(rect, 0.0, tok::SUNKEN);
@@ -282,7 +282,7 @@ pub fn next(ui: &mut Ui, title: &str, text: &str) -> Response {
 /// A box to choose: a title and a text that wraps. `selected` has an accent border.
 pub fn card(ui: &mut Ui, size: Vec2, title: &str, text: &str, selected: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, title));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, title));
     let hot = resp.hovered() || resp.has_focus();
     ui.painter().rect_filled(rect, 0.0, tok::SUNKEN);
     let line = match (selected, hot) {
@@ -298,13 +298,6 @@ pub fn card(ui: &mut Ui, size: Vec2, title: &str, text: &str, selected: bool) ->
     let g = ui.painter().layout_job(j);
     ui.painter().galley(Pos2::new(inner.min.x, head.max.y + 8.0), g, tok::MUTED);
     resp.on_hover_cursor(CursorIcon::PointingHand)
-}
-
-/// The steps of the work, like [`cells`] with a number before each name. Returns the clicked index.
-pub fn steps(ui: &mut Ui, names: &[&str], selected: Option<usize>) -> Option<usize> {
-    let numbered: Vec<String> = names.iter().enumerate().map(|(i, n)| format!("{} {n}", i + 1)).collect();
-    let refs: Vec<&str> = numbered.iter().map(String::as_str).collect();
-    cells(ui, &refs, selected, false)
 }
 
 /// A HUD label.
@@ -350,6 +343,11 @@ pub fn button(ui: &mut Ui, text: &str, primary: bool, enabled: bool, min_width: 
 
 /// Segmented choice. `fill` stretches the cells over the available width. Returns the clicked index.
 pub fn cells(ui: &mut Ui, options: &[&str], selected: Option<usize>, fill: bool) -> Option<usize> {
+    cells_with_hints(ui, options, &[], selected, fill)
+}
+
+/// Like [`cells`], with a text for each that shows while the pointer rests on it.
+pub fn cells_with_hints(ui: &mut Ui, options: &[&str], hints: &[&str], selected: Option<usize>, fill: bool) -> Option<usize> {
     let widths: Vec<f32> = options.iter().map(|o| text_size(ui, o, Type::Hud).x + 2.0 * m::CELL_PAD).collect();
     let natural: f32 = widths.iter().sum();
     let total = if fill { ui.available_width().max(natural) } else { natural };
@@ -382,7 +380,10 @@ pub fn cells(ui: &mut Ui, options: &[&str], selected: Option<usize>, fill: bool)
         if resp.clicked() {
             clicked = Some(i);
         }
-        resp.on_hover_cursor(CursorIcon::PointingHand);
+        let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+        if let Some(hint) = hints.get(i) {
+            resp.on_hover_text(*hint);
+        }
         x += w;
     }
     ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, tok::LINE_STRONG), StrokeKind::Inside);

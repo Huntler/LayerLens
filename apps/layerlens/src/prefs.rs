@@ -43,6 +43,8 @@ pub struct Prefs {
     pub seen: BTreeSet<String>,
     /// How finely prints are built: "draft", "standard", "hero" or a size in mm like "0.15".
     pub detail: String,
+    /// How many samples the picture gets while one works.
+    pub preview_samples: u32,
     /// The last files, the newest first.
     pub recent: Vec<PathBuf>,
     /// When the printer was last calibrated, in seconds since 1970.
@@ -60,6 +62,7 @@ impl Default for Prefs {
             welcomed: false,
             seen: BTreeSet::new(),
             detail: "standard".to_string(),
+            preview_samples: 256,
             recent: Vec::new(),
             calibrated: None,
             calibration: None,
@@ -110,12 +113,15 @@ pub struct Store {
     pub prefs: Prefs,
     /// The settings at the last write, to notice a change.
     saved: Prefs,
+    /// There was no file yet.
+    fresh: bool,
 }
 
 impl Store {
     /// Reads `file`. A missing file gives the defaults; a broken one is kept beside it first, and the defaults
     /// take its place.
     pub fn open(file: PathBuf) -> Store {
+        let fresh = !file.exists();
         let prefs = match read(&file) {
             Ok(prefs) => prefs,
             Err(problem) => {
@@ -124,7 +130,12 @@ impl Store {
                 Prefs::default()
             }
         };
-        Store { file: Some(file), prefs: prefs.clone(), saved: prefs }
+        Store { file: Some(file), prefs: prefs.clone(), saved: prefs, fresh }
+    }
+
+    /// There was no file when it was opened: the first start of this version.
+    pub fn fresh(&self) -> bool {
+        self.fresh
     }
 
     /// Writes the file when the settings changed since the last write.
@@ -234,6 +245,7 @@ mod tests {
             welcomed: true,
             seen: BTreeSet::from([seen("tips"), seen("welcome")]),
             detail: "0.15".into(),
+            preview_samples: 64,
             recent: vec![dir.join("one.gcode"), dir.join("two.gcode")],
             calibrated: Some(1_700_000_000),
             calibration: Some(Progress { page: 3, chosen: BTreeMap::from([chosen("walls", 2), chosen("flow", 4)]) }),

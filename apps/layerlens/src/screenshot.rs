@@ -78,7 +78,7 @@ fn take_with(file: Option<PathBuf>, out: &Path, shot: Shot, prepare: impl FnOnce
     }
     prepare(&mut app);
     if advanced {
-        app.adv = [true; 7];
+        app.prefs.prefs.advanced = true;
     }
     let ppp = scale.max(0.5);
     let px = [((size[0] as f32) * ppp) as u32, ((size[1] as f32) * ppp) as u32];
@@ -256,7 +256,7 @@ mod tests {
         let Ok(rs) = gpu() else { return };
         let shot = || Shot {
             size: [1440, 900],
-            page: Page::Optimize,
+            page: Page::Improve,
             calibrating: false,
             step: 0,
             advanced: false,
@@ -287,7 +287,7 @@ mod tests {
 
         let ctx = egui::Context::default();
         let mut app = App::with_scenes(&ctx, rs, true, &[]);
-        app.page = Page::Optimize;
+        app.page = Page::Improve;
         let open = Some(("part.gcode.3mf".to_string(), Arc::new(Vec::new()), 1));
         app.optimize.start(open, None, &Default::default(), Arc::new(|| ()));
         let start = std::time::Instant::now();
@@ -320,7 +320,7 @@ mod tests {
         let scene = |app: &App| app.shown_scene().map(|s| (s.view(), s.setting())).expect("a scene");
         let before = scene(&app);
 
-        app.page = Page::Inspect;
+        app.page = Page::Check;
         frame(&ctx, &mut app);
         let found = app.inspection().expect("looked over");
         assert!(found.report.count(layerlens_inspect::Severity::Severe) > 0, "the slab hangs in the air");
@@ -350,14 +350,14 @@ mod tests {
         }
         assert!(app.inspect.selected.is_some(), "the click chose nothing");
 
-        app.page = Page::View;
+        app.page = Page::Preview;
         frame(&ctx, &mut app);
         assert!(app.camera == camera && app.setting == setting && app.view == view && app.light == light);
         assert!(scene(&app) == before);
         // Without a simulation there is nothing to inspect.
         app.sim.switch(false);
         app.set_model_rotation(90.0);
-        app.page = Page::Inspect;
+        app.page = Page::Check;
         frame(&ctx, &mut app);
         assert!(app.inspection().is_none() && app.inspect.selected.is_none());
     }

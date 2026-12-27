@@ -8,7 +8,6 @@ mod bambu;
 mod calibrate;
 mod camera;
 mod cli;
-#[allow(dead_code)]
 mod dialogs;
 mod filaments;
 mod inspect;
@@ -16,7 +15,6 @@ mod jobs;
 mod lens;
 mod load;
 mod optimize;
-#[allow(dead_code)]
 mod prefs;
 mod quit;
 mod scenes;
@@ -25,8 +23,8 @@ mod sim;
 mod simulator;
 mod startup;
 mod theme;
-#[allow(dead_code)]
 mod tour;
+mod welcome;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -130,7 +128,7 @@ impl eframe::App for GuiApp {
     }
 
     fn on_exit(&mut self) {
-        self.app.save_camera();
+        self.app.save_settings();
     }
 }
 
@@ -169,6 +167,9 @@ fn gui(file: Option<PathBuf>, scene_dirs: Vec<PathBuf>, sim: sim::Sim) -> i32 {
         let rs = cc.wgpu_render_state.clone().ok_or("the wgpu renderer is not available")?;
         let mut app = app::App::with_scenes(&cc.egui_ctx, rs, false, &scene_dirs);
         app.sim = sim;
+        if let Some(f) = app::settings_path() {
+            app.keep_prefs(f);
+        }
         if let Some(f) = app::camera_path() {
             app.keep_camera(f);
         }

@@ -4,38 +4,55 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+mod chrome;
+mod library;
+mod photo;
+mod picture;
+mod preview;
+mod start;
+
 use crate::assembly;
 use crate::camera::{Keeper, Kept};
 use crate::filaments;
 use crate::lens::{self, LensScene};
-use egui::{Align2, Color32, CursorIcon, Frame, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, ViewportCommand};
+use egui::{Color32, Frame, Pos2, Rect, Sense, Stroke, Ui, Vec2, ViewportCommand};
 use layerlens_egui::SceneView;
 use layerlens_gcode::{self as gcode, HeaderFilaments};
 use layerlens_gcode::{Feature, Toolpaths};
 use layerlens_optics::{self as optics, Filament, Library, Surface};
 use layerlens_render::live::Live;
-use layerlens_render::{self as render, Camera, Catalog, ColorBy, Light, Looks, Scene, Setting, SettingDef, View};
+use layerlens_render::{self as render, Camera, Catalog, Light, Looks, Scene, Setting, SettingDef, View};
 use layerlens_simulate::Laying;
 use layerlens_simulate::config::{Method, SimConfig};
 use layerlens_voxel::{self as voxel, Resolution, Volume};
 
-use crate::calibrate::{self, Wizard};
+use crate::calibrate::Wizard;
+use crate::dialogs::{Ask, Dialogs, Kind, Purpose};
 use crate::inspect::{self, Inspection};
 use crate::jobs::Job;
 use crate::optimize;
+use crate::prefs::Store;
 use crate::quit::{self, Answer, Quit};
 use crate::sim::{self, Sim};
 use crate::simulator;
-use crate::theme::{self, Icon, Type, m, tok};
+use crate::theme::{self, Type, m, tok};
+use crate::tour::{Guide, Spot};
+use crate::welcome;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
-    View,
+    /// What the print looks like and is made of.
+    Preview,
+    /// What would go wrong.
+    Check,
+    /// Better slicer settings.
+    Improve,
+    /// A picture of the print.
+    Photo,
+    /// The calibration and the simulation.
+    Printer,
+    /// The filament library.
     Filaments,
-    Camera,
-    Simulation,
-    Inspect,
-    Optimize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,9 +76,6 @@ enum StatusKind {
     Error,
 }
 
-/// The viewport's sample limit with the fast preview on.
-const PREVIEW_FAST_SPP: u32 = 16;
-
 /// A loaded print.
 pub struct Doc {
     pub name: String,
@@ -81,6 +95,10 @@ pub struct Doc {
     pub inspection: Option<Arc<Inspection>>,
     /// How the printed objects go together, when the project says so.
     pub assembly: Option<Arc<gcode::Assembly>>,
+    /// The kinds of lines it has, a bit for each [`Feature`].
+    pub features: u16,
+    /// It holds the model, so that it can be sliced with other settings.
+    pub improvable: bool,
 }
 
 pub struct Loaded {
@@ -104,6 +122,8 @@ pub struct Loaded {
     /// The simulation a `.lens` scene asks for.
     lens_sim: Option<Sim>,
     assembly: Option<Arc<gcode::Assembly>>,
+    features: u16,
+    improvable: bool,
 }
 
 /// A rebuilt volume: the rotated toolpaths, their rotation in degrees, the volume, its scene and what is wrong with the print.
@@ -162,8 +182,7 @@ pub struct App {
     /// Adaptive sampling: 8 × 8 tiles whose luminance has converged stop tracing.
     pub adaptive: bool,
     png_meta: bool,
-    /// Stop the viewport's path tracing at PREVIEW_FAST_SPP samples (for quick testing).
-    preview_fast: bool,
+    /// Which sections show all their settings, in advanced mode.
     pub adv: [bool; 7],
     library: Library,
     library_path: Option<PathBuf>,
@@ -197,6 +216,17 @@ pub struct App {
     keeper: Keeper,
     /// The import waiting for its conflicts to be decided in the popup.
     import: Option<filaments::Import>,
+    /// The settings of the app itself.
+    pub prefs: Store,
+    dialogs: Dialogs,
+    pub guide: Guide,
+    /// The settings window is open.
+    pub settings_open: bool,
+    /// The tutorial of this page was asked for.
+    pub ask_help: bool,
+    /// The question at the first start.
+    pub first: Option<welcome::First>,
+    welcome: welcome::State,
 }
 
 /// The library selection and marks after a click on row `i`. A plain click selects one row and clears the
@@ -260,6 +290,11 @@ pub fn simulation_path() -> Option<PathBuf> {
     library_path().map(|p| p.with_file_name("simulation.json"))
 }
 
+/// Where the settings of the app are kept.
+pub fn settings_path() -> Option<PathBuf> {
+    library_path().map(|p| p.with_file_name("settings.toml"))
+}
+
 /// Where the camera settings and the scene are kept.
 pub fn camera_path() -> Option<PathBuf> {
     library_path().map(|p| p.with_file_name("camera.toml"))
@@ -295,7 +330,7 @@ impl App {
         App {
             rs,
             sv,
-            page: Page::View,
+            page: Page::Preview,
             tab: Tab::View,
             doc: None,
             load: None,
@@ -330,8 +365,7 @@ impl App {
             denoise: true,
             adaptive: true,
             png_meta: true,
-            preview_fast: false,
-            adv: [false; 7],
+            adv: [true; 7],
             lib_hex: library.filaments.first().map(|f| f.hex()).unwrap_or_default(),
             library,
             library_path,
@@ -357,6 +391,13 @@ impl App {
             look_strength: 1.0,
             keeper: Keeper::default(),
             import: None,
+            prefs: Store::default(),
+            dialogs: Dialogs::default(),
+            guide: Guide::default(),
+            settings_open: false,
+            ask_help: false,
+            first: None,
+            welcome: welcome::State::default(),
         }
     }
 
@@ -431,6 +472,9 @@ impl App {
                 None => target.scene(volume.clone(), grows.then(Default::default).as_ref(), cancel)?,
             };
             let is_lens = l.scene.is_some();
+            let improvable = layerlens_optimize::Project::read(l.source.clone()).is_ok();
+            let segments = base_paths.layers.iter().flat_map(|l| &l.segments);
+            let features = segments.fold(0u16, |bits, s| bits | 1 << s.feature as u16);
             Ok(Loaded {
                 name: l.source_name,
                 source: Arc::new(l.source),
@@ -449,6 +493,8 @@ impl App {
                 resolution: res,
                 sim,
                 lens_sim,
+                features,
+                improvable,
                 assembly: l.assembly,
             })
         };
@@ -463,11 +509,14 @@ impl App {
 
     /// The filament diameter, when it is not the file's.
     fn own_diameter(&self) -> Option<f32> {
-        (self.adv[0] && (self.fil_diameter - 1.75).abs() > 1e-3).then_some(self.fil_diameter)
+        ((self.fil_diameter - 1.75).abs() > 1e-3).then_some(self.fil_diameter)
     }
 
     fn finish_load(&mut self, l: Loaded) {
         self.look_away();
+        if let Some(p) = self.current_path.clone().filter(|p| !welcome::is_sample(p)) {
+            self.prefs.prefs.opened(&p);
+        }
         // Another plate of the same project keeps the assembly.
         if self.doc.as_ref().is_none_or(|d| *d.source != *l.source) {
             self.assembly.stop();
@@ -501,7 +550,7 @@ impl App {
         self.last_scene_setting = Some(scene_setting);
         let warn = l.paths.report.warnings.len();
         let ready = match &l.volume.downgrade {
-            Some(msg) => (StatusKind::Error, "AUTO-DOWNGRADED".to_string(), msg.clone()),
+            Some(msg) => (StatusKind::Error, "LESS DETAIL".to_string(), msg.clone()),
             None if warn > 0 => (StatusKind::Ready, "READY".to_string(), String::new()),
             None => (StatusKind::Ready, "READY".to_string(), String::new()),
         };
@@ -519,6 +568,8 @@ impl App {
             inspection: l.inspection,
             lens_path: l.lens_path,
             assembly: l.assembly,
+            features: l.features,
+            improvable: l.improvable,
         });
         self.push_setting(); // the scene was changed while the file loaded
         self.keeper.paused = l.lens.is_some();
@@ -574,7 +625,6 @@ impl App {
         self.setting = k.scene.setting(self.setting.clone(), &self.catalog);
         self.apply_look(&k.scene);
         self.png_meta = k.png_metadata.unwrap_or(self.png_meta);
-        self.preview_fast = k.fast_preview.unwrap_or(self.preview_fast);
     }
 
     /// The camera settings and the scene as they are now, without what belongs to the print: its plate and the picked
@@ -584,7 +634,7 @@ impl App {
         let [w, h] = if self.output == OutputSize::View { [0, 0] } else { self.output_size() };
         Kept {
             png_metadata: Some(self.png_meta),
-            fast_preview: Some(self.preview_fast),
+            fast_preview: None,
             scene: LensScene {
                 setting: lens::LensSetting { focus: None, plate: None, ..lens::LensSetting::of(&self.setting) },
                 camera: lens::LensCamera::of(&self.home_camera()),
@@ -603,13 +653,42 @@ impl App {
         }
     }
 
+    /// Keeps the settings of the app in `file`, and takes over the ones it has. At the first start it asks how to work.
+    pub fn keep_prefs(&mut self, file: PathBuf) {
+        self.prefs = Store::open(file);
+        self.resolution = self.prefs.prefs.resolution();
+        if let Resolution::Custom(r) = self.resolution {
+            self.custom_r = r;
+        }
+        if !self.prefs.prefs.welcomed {
+            self.first = Some(welcome::First::new(&self.prefs.prefs, self.sim.config.printer.kinematics));
+        }
+    }
+
+    /// Every setting is shown, not only the usual ones.
+    pub fn advanced(&self) -> bool {
+        self.prefs.prefs.advanced
+    }
+
     /// Keeps the camera settings and the scene in `file`, and shows the ones it has.
     pub fn keep_camera(&mut self, file: PathBuf) {
         self.keeper = Keeper::open(file);
         if let Some(k) = self.keeper.kept.clone() {
+            // Older versions had a switch for it.
+            if k.fast_preview == Some(true) && self.prefs.fresh() {
+                self.prefs.prefs.preview_samples = 16;
+            }
             self.apply_kept(&k);
         }
         self.keeper.start_from(self.camera_settings());
+    }
+
+    /// Writes the kept camera settings and the settings of the app if they changed.
+    pub fn save_settings(&mut self) {
+        if let Err(e) = self.prefs.save() {
+            self.error("ERROR", format!("Couldn't save the settings: {e}."));
+        }
+        self.save_camera();
     }
 
     /// Writes the kept camera settings if they changed.
@@ -822,12 +901,20 @@ impl App {
     }
 
     fn poll_jobs(&mut self) {
+        if let Some((purpose, files)) = self.dialogs.take() {
+            self.answer_dialog(purpose, files);
+        }
         if let Some(r) = self.load.as_ref().and_then(|j| j.take()) {
             self.load = None;
             match r {
                 Ok(l) => self.finish_load(l),
                 Err(e) if e == "cancelled" => {}
-                Err(e) => self.error("ERROR", format!("Couldn't open the file: {e}.")),
+                Err(e) => {
+                    if let Some(p) = self.current_path.take_if(|p| !p.exists()) {
+                        self.prefs.prefs.forget(&p);
+                    }
+                    self.tell("THIS FILE CAN'T BE OPENED", format!("Couldn't open the file: {e}."));
+                }
             }
         }
         let grows = self.show_growing();
@@ -861,7 +948,7 @@ impl App {
                         doc.scene = scene;
                         doc.inspection = found;
                         self.status = match &v.downgrade {
-                            Some(msg) => (StatusKind::Error, "AUTO-DOWNGRADED".into(), msg.clone()),
+                            Some(msg) => (StatusKind::Error, "LESS DETAIL".into(), msg.clone()),
                             None => (StatusKind::Ready, "READY".into(), String::new()),
                         };
                         self.resolution = v.resolution;
@@ -896,13 +983,34 @@ impl App {
 
     // ---------------------------------------------------------------- actions
 
-    fn open_dialog(&mut self) {
+    /// Opens a file dialog; [`App::answer_dialog`] goes on when it is answered.
+    fn ask(&mut self, purpose: Purpose, kind: Kind, filter: (&'static str, &'static [&'static str]), name: Option<String>) {
         if self.headless {
             return;
         }
-        if let Some(p) = rfd::FileDialog::new().add_filter("G-code", &["gcode", "3mf", "lens"]).add_filter("All files", &["*"]).pick_file() {
-            self.open(p, None);
+        let mut filters = vec![filter];
+        if purpose == Purpose::Open {
+            filters.push(("All files", &["*"]));
         }
+        self.dialogs.ask(Ask { purpose, kind, filters, name }, self.repaint.clone());
+    }
+
+    /// Goes on with the files chosen in a dialog.
+    fn answer_dialog(&mut self, purpose: Purpose, files: Vec<PathBuf>) {
+        let Some(path) = files.first().cloned() else { return };
+        match purpose {
+            Purpose::Open => self.open(path, None),
+            Purpose::SaveImage => self.start_export(path),
+            Purpose::SaveScene => self.write_scene(path),
+            Purpose::Import => self.import_filaments(&files),
+            Purpose::Export => self.write_filaments(&path),
+            Purpose::Project => self.read_project(&path),
+            Purpose::SaveProject => self.write_project(path),
+        }
+    }
+
+    fn open_dialog(&mut self) {
+        self.ask(Purpose::Open, Kind::Open, ("G-code", &["gcode", "3mf", "lens"]), None);
     }
 
     fn output_size(&self) -> [u32; 2] {
@@ -930,8 +1038,7 @@ impl App {
         }
         let stem = doc.name.trim_end_matches(".gcode.3mf").trim_end_matches(".gcode").trim_end_matches(".lens");
         let stem = format!("{stem}{}", if self.assembly.shown { "-assembly" } else { "" });
-        let Some(path) = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_file_name(format!("{stem}.png")).save_file() else { return };
-        self.start_export(path);
+        self.ask(Purpose::SaveImage, Kind::Save, ("PNG", &["png"]), Some(format!("{stem}.png")));
     }
 
     /// Renders the still image to `path` in the background (progress and cancel in the UI).
@@ -1016,16 +1123,18 @@ impl App {
         if self.headless {
             return;
         }
+        let Some(doc) = &self.doc else { return };
+        if let (Some(p), false) = (&doc.lens_path, save_as) {
+            return self.write_scene(p.clone());
+        }
+        let stem = doc.name.trim_end_matches(".gcode.3mf").trim_end_matches(".gcode").trim_end_matches(".lens");
+        let name = format!("{stem}.lens");
+        self.ask(Purpose::SaveScene, Kind::Save, ("LayerLens scene", &["lens"]), Some(name));
+    }
+
+    fn write_scene(&mut self, path: PathBuf) {
         let Some(scene) = self.capture() else { return };
         let Some(doc) = &self.doc else { return };
-        let path = match (&doc.lens_path, save_as) {
-            (Some(p), false) => Some(p.clone()),
-            _ => {
-                let stem = doc.name.trim_end_matches(".gcode.3mf").trim_end_matches(".gcode").trim_end_matches(".lens").to_string();
-                rfd::FileDialog::new().add_filter("LayerLens scene", &["lens"]).set_file_name(format!("{stem}.lens")).save_file()
-            }
-        };
-        let Some(path) = path else { return };
         match lens::save(&path, &scene, &doc.source) {
             Ok(()) => {
                 if let Some(d) = &mut self.doc {
@@ -1083,7 +1192,7 @@ impl App {
 
     /// The view with what the INSPECT page adds.
     fn shown_view(&self) -> View {
-        match self.inspection().filter(|_| self.page == Page::Inspect) {
+        match self.inspection().filter(|_| self.page == Page::Check) {
             Some(found) => self.inspect.view(self.view, &found.report),
             None => self.view,
         }
@@ -1092,7 +1201,7 @@ impl App {
     /// The setting, but all in focus and without a wide lens while the print is inspected.
     fn shown_setting(&self) -> Setting {
         let mut setting = self.setting.clone();
-        if self.page == Page::Inspect {
+        if self.page == Page::Check {
             let lens = &mut setting.options_mut().lens;
             (lens.dof, lens.model) = (false, Default::default());
         }
@@ -1101,7 +1210,7 @@ impl App {
 
     /// A close look brings its own light, from beside the camera; the user's stays as it is.
     fn lamp(&self) -> Option<Light> {
-        let close = self.page == Page::Inspect && self.inspect.selected.is_some();
+        let close = self.page == Page::Check && self.inspect.selected.is_some();
         close.then(|| Light { azimuth_deg: self.camera.yaw.to_degrees() - 55.0, elevation_deg: 35.0 }.clamped())
     }
 
@@ -1156,8 +1265,7 @@ impl App {
             Some(inspect::Action::Select(item)) => self.look_at(item),
             Some(inspect::Action::Step(by)) => self.look_further(by),
             Some(inspect::Action::TurnOnSimulation) => {
-                self.sim.switch(true);
-                self.sim_changed(true);
+                self.simulate(true);
             }
             Some(inspect::Action::ShowAssembly) => self.show_assembly(true),
             None => {}
@@ -1193,7 +1301,7 @@ impl App {
         }
         self.last_scene_check = std::time::Instant::now();
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
-        self.save_camera();
+        self.save_settings();
         self.reload_sim();
         let (changed_looks, look_errors) = self.looks.reload_changed();
         if let Some(e) = look_errors.first() {
@@ -1232,6 +1340,61 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Shows the print as it would be printed, or as sliced.
+    pub fn simulate(&mut self, on: bool) {
+        self.sim.switch(on);
+        self.sim_changed(true);
+    }
+
+    /// What is being made for the picture: the stage and how far it is.
+    fn building(&self) -> Option<(String, f32)> {
+        let assembly = self.assembly.job.as_ref().filter(|_| self.assembly.shown);
+        let j = self.load.as_ref().map(|j| j.progress()).or_else(|| assembly.map(|j| j.progress()));
+        j.or_else(|| self.rebuild.as_ref().map(|j| j.progress())).map(|(stage, f)| (stage.to_string(), f))
+    }
+
+    /// Builds the print finer or coarser, and keeps that for the next start.
+    pub fn set_detail(&mut self, r: Resolution) {
+        self.prefs.prefs.set_resolution(r);
+        if r != self.resolution {
+            self.resolution = r;
+            self.rebuild_volume();
+        }
+    }
+
+    /// Notes where an element is, for the tutorials: the part of it that can be seen.
+    fn mark(&mut self, ui: &Ui, spot: Spot, rect: Rect) {
+        self.guide.mark(spot, rect.intersect(ui.clip_rect()));
+    }
+
+    /// The left column of a page.
+    fn column(&mut self, ui: &mut Ui, id: &str, add: impl FnOnce(&mut App, &mut Ui)) {
+        egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]).show(ui, |ui| {
+            Frame::NONE.inner_margin(egui::Margin::symmetric(m::MARGIN as i8, 0)).show(ui, |ui| {
+                ui.set_width(m::LEFT_W - 2.0 * m::MARGIN);
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                add(self, ui);
+                ui.add_space(24.0);
+            });
+        });
+    }
+
+    /// The end of a column: more settings, or fewer. `tuned`: something that simple mode hides was changed.
+    fn mode_switch(&mut self, ui: &mut Ui, tuned: bool) {
+        let advanced = self.advanced();
+        ui.horizontal(|ui| {
+            if tuned && !advanced {
+                let (dot, _) = ui.allocate_exact_size(Vec2::new(8.0, m::CONTROL_H - 6.0), Sense::hover());
+                ui.painter().rect_filled(Rect::from_center_size(dot.center(), Vec2::splat(5.0)), 0.0, tok::ACCENT);
+            }
+            let r = theme::text_button(ui, if advanced { "FEWER OPTIONS" } else { "MORE OPTIONS" });
+            let hint = if tuned && !advanced { "Some hidden options were changed" } else { "Switch between the simple and the advanced mode" };
+            if r.on_hover_text(hint).clicked() {
+                self.prefs.prefs.advanced = !advanced;
+            }
+        });
     }
 
     /// Saves the changed simulation config and shows the print with it.
@@ -1328,8 +1491,11 @@ impl App {
             [f] if !f.name.trim().is_empty() => f.name.trim().replace(['/', '\\', ':'], "-"),
             _ => "filaments".into(),
         };
-        let Some(path) = rfd::FileDialog::new().add_filter("Filaments", &["toml"]).set_file_name(format!("{name}.toml")).save_file() else { return };
-        let saved = Library { filaments: chosen }.save(&path);
+        self.ask(Purpose::Export, Kind::Save, ("Filaments", &["toml"]), Some(format!("{name}.toml")));
+    }
+
+    fn write_filaments(&mut self, path: &std::path::Path) {
+        let saved = Library { filaments: self.chosen_filaments() }.save(path);
         match saved {
             Ok(()) => self.status = (StatusKind::Ready, "EXPORTED".into(), path.display().to_string()),
             Err(e) => self.error("ERROR", format!("Couldn't export the filaments: {e}.")),
@@ -1338,11 +1504,7 @@ impl App {
 
     /// Asks for the files to import (several at once) and imports them.
     fn import_dialog(&mut self) {
-        if self.headless {
-            return;
-        }
-        let Some(paths) = rfd::FileDialog::new().add_filter("Filaments", &["toml"]).pick_files() else { return };
-        self.import_filaments(&paths);
+        self.ask(Purpose::Import, Kind::OpenMany, ("Filaments", &["toml"]), None);
     }
 
     /// Imports the filaments of `paths`, joined in order (a later name wins). Without conflicts they go
@@ -1404,6 +1566,7 @@ impl App {
 
     /// One frame of UI. `maximized` reports the window state (for the chrome).
     pub fn ui(&mut self, ui: &mut Ui) {
+        self.guide.begin_frame();
         self.poll_jobs();
         self.reload_scenes(ui.ctx());
         self.input(ui.ctx());
@@ -1427,17 +1590,21 @@ impl App {
             .show_separator_line(false)
             .resizable(false)
             .show(ui, |ui| self.footer(ui));
-        egui::Panel::left("left").exact_size(m::LEFT_W).frame(Frame::NONE.fill(tok::BG)).show_separator_line(false).resizable(false).show(ui, |ui| {
-            match self.page {
-                Page::View => self.left_view(ui),
-                Page::Filaments => self.left_library(ui),
-                Page::Camera => self.left_camera(ui),
-                Page::Simulation => self.left_simulation(ui),
-                Page::Inspect => self.left_inspect(ui),
-                Page::Optimize => self.left_optimize(ui),
-            }
-        });
-        if self.page != Page::Inspect && self.inspect.selected.is_some() {
+        let start = self.at_start();
+        if !start {
+            egui::Panel::left("left").exact_size(m::LEFT_W).frame(Frame::NONE.fill(tok::BG)).show_separator_line(false).resizable(false).show(
+                ui,
+                |ui| match self.page {
+                    Page::Preview => self.left_preview(ui),
+                    Page::Check => self.left_inspect(ui),
+                    Page::Improve => self.left_optimize(ui),
+                    Page::Photo => self.left_photo(ui),
+                    Page::Printer => self.left_simulation(ui),
+                    Page::Filaments => self.left_library(ui),
+                },
+            );
+        }
+        if self.page != Page::Check && self.inspect.selected.is_some() {
             self.look_away();
         }
         // The page and its panel change what is shown and how.
@@ -1446,9 +1613,10 @@ impl App {
             self.push_view();
         }
         egui::CentralPanel::default().frame(Frame::NONE.fill(tok::BG)).show(ui, |ui| match self.page {
-            Page::Optimize if self.optimize.shows() => self.main_optimize(ui),
-            Page::View | Page::Camera | Page::Simulation | Page::Inspect | Page::Optimize => self.main_view(ui),
+            _ if start => self.main_start(ui),
+            Page::Improve if self.optimize.shows() => self.main_optimize(ui),
             Page::Filaments => self.main_library(ui),
+            _ => self.main_view(ui),
         });
         // Hairlines between header/left/footer.
         let screen = ui.ctx().content_rect();
@@ -1460,7 +1628,9 @@ impl App {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }
         p.line_segment([Pos2::new(screen.min.x, screen.max.y - m::FOOTER_H + 0.5), Pos2::new(screen.max.x, screen.max.y - m::FOOTER_H + 0.5)], s);
-        p.line_segment([Pos2::new(m::LEFT_W - 0.5, m::HEADER_H), Pos2::new(m::LEFT_W - 0.5, screen.max.y - m::FOOTER_H)], s);
+        if !start {
+            p.line_segment([Pos2::new(m::LEFT_W - 0.5, m::HEADER_H), Pos2::new(m::LEFT_W - 0.5, screen.max.y - m::FOOTER_H)], s);
+        }
         if !self.is_mac && !maximized && !self.headless {
             self.resize_band(ui, screen);
         }
@@ -1477,6 +1647,7 @@ impl App {
         {
             self.notice = None;
         }
+        self.ask_first(ui.ctx());
         // Last, so it lies over every other popup.
         if let Quit::Asking(error) = &self.quit
             && let Some(answer) = quit::popup(ui.ctx(), error.as_deref())
@@ -1486,10 +1657,15 @@ impl App {
         self.keeper.note(self.camera_settings());
     }
 
+    /// A question is open that has to be answered first.
+    fn blocked(&self) -> bool {
+        self.import.is_some() || self.notice.is_some() || self.first.is_some() || self.settings_open || self.quit != Quit::No
+    }
+
     fn input(&mut self, ctx: &egui::Context) {
         // While the import popup is open nothing else happens: the popup decides, and the library must not
         // change behind it.
-        if self.import.is_some() || self.notice.is_some() || self.quit != Quit::No {
+        if self.blocked() {
             return;
         }
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
@@ -1507,6 +1683,12 @@ impl App {
         }
         if cmd && pressed(egui::Key::E) {
             self.save_image();
+        }
+        if cmd && pressed(egui::Key::Comma) {
+            self.settings_open = true;
+        }
+        if pressed(egui::Key::F1) {
+            self.ask_help = true;
         }
         if self.export.is_some() && pressed(egui::Key::Escape) {
             self.cancel_export();
@@ -1530,11 +1712,11 @@ impl App {
                 self.set_scene(def);
             }
         }
-        if self.page == Page::Inspect {
+        if self.page == Page::Check {
             self.inspect_keys(ctx);
         }
         if pressed(egui::Key::I) {
-            self.page = if self.page == Page::Inspect { Page::View } else { Page::Inspect };
+            self.page = if self.page == Page::Check { Page::Preview } else { Page::Check };
         }
         if pressed(egui::Key::A) {
             self.show_assembly(!self.assembly.shown);
@@ -1547,7 +1729,8 @@ impl App {
         {
             self.camera = Camera::hero(&doc.scene);
         }
-        if self.shown_tab() == Tab::Layers
+        if !self.assembly.shown
+            && self.page != Page::Check
             && let Some(doc) = &self.doc
         {
             let n = doc.scene.layer_count().saturating_sub(1);
@@ -1568,188 +1751,20 @@ impl App {
 
     /// The tab of the view. The parts of an assembly lie in any direction, so it has no layers to cut at.
     fn shown_tab(&self) -> Tab {
-        if self.assembly.shown || self.page == Page::Inspect { Tab::View } else { self.tab }
+        if self.assembly.shown || self.page == Page::Check { Tab::View } else { self.tab }
     }
 
-    /// What the header says about the print.
-    fn summary(&self, doc: &Doc) -> String {
-        if let Some(plan) = doc.assembly.as_ref().filter(|_| self.assembly.shown) {
-            let plates = plan.parts.iter().map(|p| p.plate).collect::<BTreeSet<_>>().len();
-            return format!("{} PARTS · {plates} PLATE{}", plan.parts.len(), if plates == 1 { "" } else { "S" });
-        }
-        let p = &doc.paths;
-        let used = p.tools.iter().filter(|t| t.used).count().max(1);
-        format!("{} · {} TOOL{} · {} LAYERS", p.report.flavour.label(), used, if used == 1 { "" } else { "S" }, p.layers.len())
-    }
-
-    fn header(&mut self, ui: &mut Ui, maximized: bool) {
-        let rect = ui.max_rect();
-        // Empty header space drags the window; double-click maximises.
-        let bg = ui.interact(rect, ui.scope_id().with("titlebar"), Sense::click_and_drag());
-        if !self.headless {
-            if bg.drag_started() {
-                ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
-            }
-            if bg.double_clicked() {
-                ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!maximized));
-            }
-        }
-        let cy = rect.center().y;
-        let mut x = rect.min.x + if self.is_mac { m::MAC_TRAFFIC } else { m::MARGIN };
-        // Wordmark.
-        let mut j = theme::job("Layer", Type::Display(22), tok::INK_STRONG);
-        theme::append(&mut j, "Lens", Type::Display(22), tok::ACCENT_INK);
-        for s in &mut j.sections {
-            s.format.extra_letter_spacing = -0.03 * 22.0;
-        }
-        let g = ui.painter().layout_job(j);
-        let gs = g.size();
-        ui.painter().galley(Pos2::new(x, cy - gs.y * 0.5), g, tok::INK);
-        x += gs.x + 20.0;
-        theme::vrule(ui, x, rect.min.y, rect.max.y);
-        x += 20.0;
-        // Page cells.
-        let cells_rect = Rect::from_min_size(Pos2::new(x, cy - m::CONTROL_H * 0.5), Vec2::new(620.0, m::CONTROL_H));
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cells_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        let pages = [Page::View, Page::Filaments, Page::Camera, Page::Simulation, Page::Inspect, Page::Optimize];
-        let sel = pages.iter().position(|p| *p == self.page);
-        if let Some(i) = theme::cells(&mut child, &["VIEW", "FILAMENTS", "CAMERA", "SIMULATION", "INSPECT", "OPTIMIZE"], sel, false) {
-            self.page = pages[i];
-        }
-        x = child.min_rect().max.x + 20.0;
-        theme::vrule(ui, x, rect.min.y, rect.max.y);
-        x += 20.0;
-        // Right side: buttons, window controls.
-        let mut right = rect.max.x - m::MARGIN;
-        if !self.is_mac && !self.headless {
-            right = rect.max.x - 3.0 * 46.0;
-            self.window_buttons(ui, Rect::from_min_max(Pos2::new(right, rect.min.y), rect.max), maximized);
-            right -= m::MARGIN;
-        }
-        let bw = theme::text_size(ui, "SAVE IMAGE", Type::Label).x + 2.0 * m::BUTTON_PAD;
-        let ow = theme::text_size(ui, "OPEN", Type::Label).x + 2.0 * m::BUTTON_PAD;
-        let br = Rect::from_min_size(Pos2::new(right - bw - 8.0 - ow, cy - m::CONTROL_H * 0.5), Vec2::new(bw + 8.0 + ow, m::CONTROL_H));
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(br).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        if theme::button(&mut child, "OPEN", false, true, 0.0).clicked() {
-            self.open_dialog();
-        }
-        if self.export.is_some() {
-            if theme::button(&mut child, "CANCEL", false, true, bw).on_hover_text("Stop rendering the image (Esc)").clicked() {
-                self.cancel_export();
-            }
-        } else if theme::button(&mut child, "SAVE IMAGE", true, self.doc.is_some(), 0.0).clicked() {
-            self.save_image();
-        }
-        // File name and metadata.
-        if let Some(doc) = &self.doc {
-            let meta = self.summary(doc);
-            let avail = br.min.x - 24.0 - x;
-            let name = theme::truncated(ui, &doc.name, Type::Hud, (avail * 0.5).max(60.0));
-            let r = theme::text_at(ui, Pos2::new(x, cy), Align2::LEFT_CENTER, &name, Type::Hud, tok::INK);
-            let meta = theme::truncated(ui, &meta, Type::Hud, (br.min.x - 24.0 - r.max.x - 16.0).max(0.0));
-            theme::text_at(ui, Pos2::new(r.max.x + 16.0, cy), Align2::LEFT_CENTER, &meta, Type::Hud, tok::FAINT);
-        }
-    }
-
-    fn window_buttons(&mut self, ui: &mut Ui, rect: Rect, maximized: bool) {
-        for (i, icon) in [Icon::Minimize, Icon::Maximize, Icon::Close].into_iter().enumerate() {
-            let r = Rect::from_min_size(Pos2::new(rect.min.x + i as f32 * 46.0, rect.min.y), Vec2::new(46.0, rect.height()));
-            let resp = ui.interact(r, ui.scope_id().with(("winbtn", i)), Sense::click());
-            if resp.hovered() {
-                ui.painter().rect_filled(r, 0.0, if icon == Icon::Close { tok::CLOSE_HOVER } else { tok::SUNKEN });
-            }
-            theme::draw_icon(ui, r, icon, if resp.hovered() { tok::INK_STRONG } else { tok::MUTED });
-            if resp.clicked() {
-                let cmd = match icon {
-                    Icon::Minimize => ViewportCommand::Minimized(true),
-                    Icon::Maximize => ViewportCommand::Maximized(!maximized),
-                    _ => ViewportCommand::Close,
-                };
-                ui.ctx().send_viewport_cmd(cmd);
-            }
-        }
-    }
-
-    fn resize_band(&mut self, ui: &mut Ui, screen: Rect) {
-        use egui::viewport::ResizeDirection as D;
-        let b = 5.0;
-        let zones = [
-            (Rect::from_min_max(screen.min, Pos2::new(screen.max.x, screen.min.y + b)), D::North, CursorIcon::ResizeVertical),
-            (Rect::from_min_max(Pos2::new(screen.min.x, screen.max.y - b), screen.max), D::South, CursorIcon::ResizeVertical),
-            (Rect::from_min_max(screen.min, Pos2::new(screen.min.x + b, screen.max.y)), D::West, CursorIcon::ResizeHorizontal),
-            (Rect::from_min_max(Pos2::new(screen.max.x - b, screen.min.y), screen.max), D::East, CursorIcon::ResizeHorizontal),
-        ];
-        for (i, (r, dir, cursor)) in zones.into_iter().enumerate() {
-            let resp = ui.interact(r, egui::Id::unique(("resize", i)), Sense::drag());
-            if resp.hovered() {
-                ui.ctx().set_cursor_icon(cursor);
-            }
-            if resp.drag_started() {
-                ui.ctx().send_viewport_cmd(ViewportCommand::BeginResize(dir));
-            }
-        }
-    }
-
-    fn footer(&mut self, ui: &mut Ui) {
-        let rect = ui.max_rect();
-        let cy = rect.center().y;
-        let (kind, text, detail) = self.status.clone();
-        let color = match kind {
-            StatusKind::Ready => tok::GOOD,
-            StatusKind::Work => tok::ACCENT_INK,
-            StatusKind::Error => tok::BAD,
-        };
-        let x = rect.min.x + m::MARGIN;
-        let r = theme::text_at(ui, Pos2::new(x, cy), Align2::LEFT_CENTER, &text, Type::Hud, color);
-        if !detail.is_empty() {
-            let resp = ui.interact(r.expand(4.0), ui.scope_id().with("status"), Sense::hover());
-            resp.on_hover_ui(|ui| {
-                ui.set_max_width(420.0);
-                theme::label(ui, &detail, Type::Body, tok::INK);
-            });
-        }
-        let mut stats = Vec::new();
-        if self.assembly.shown {
-            stats.push(format!("{} SPP", self.samples_shown()));
-        } else if let Some(doc) = &self.doc {
-            let v = &doc.volume;
-            stats.push(format!("{} LAYERS", doc.paths.layers.len()));
-            stats.push(format!("{} SEGMENTS", fmt_count(doc.paths.segment_count() as u64)));
-            stats.push(format!("{} VOXELS", fmt_count(v.stats.occupied + v.stats.core_voxels)));
-            stats.push(fmt_mb(v.stats.bytes));
-            stats.push(format!(
-                "{} {:.2} MM",
-                match v.resolution {
-                    Resolution::Custom(_) => "CUSTOM".to_string(),
-                    r => r.label(),
-                },
-                v.r
-            ));
-            stats.push(format!("{} SPP", self.samples_shown()));
-        }
-        if !stats.is_empty() {
-            let s = format!("·  {}", stats.join("  ·  "));
-            let s = theme::truncated(ui, &s, Type::Hud, rect.max.x - m::MARGIN - r.max.x - 12.0);
-            theme::text_at(ui, Pos2::new(r.max.x + 12.0, cy), Align2::LEFT_CENTER, &s, Type::Hud, tok::FAINT);
-        }
-    }
-
-    fn samples_shown(&self) -> u32 {
-        self.sv.viewport().map(|_| self.sv.max_samples).unwrap_or(self.preview_samples())
-    }
-
-    /// The viewport's sample limit: 256, or 16 with the fast preview on.
-    fn preview_samples(&self) -> u32 {
-        if self.preview_fast { PREVIEW_FAST_SPP } else { 256 }
-    }
-
-    // ---------------------------------------------------------------- left column (view page)
+    // ---------------------------------------------------------------- left column
 
     fn section_head(&mut self, ui: &mut Ui, idx: usize, name: &str, tuned: bool) -> bool {
         ui.add_space(18.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 14.0), Sense::hover());
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         theme::eyebrow(&mut c, name);
+        if !self.advanced() {
+            ui.add_space(12.0);
+            return false;
+        }
         let mut open = self.adv[idx];
         theme::advanced_switch(ui, Pos2::new(rect.max.x, rect.center().y), &mut open, tuned);
         self.adv[idx] = open;
@@ -1765,708 +1780,7 @@ impl App {
         ui.add_space(1.0);
     }
 
-    fn left_view(&mut self, ui: &mut Ui) {
-        egui::ScrollArea::vertical().id_salt("left_view").auto_shrink([false, false]).show(ui, |ui| {
-            Frame::NONE.inner_margin(egui::Margin::symmetric(m::MARGIN as i8, 0)).show(ui, |ui| {
-                ui.set_width(m::LEFT_W - 2.0 * m::MARGIN);
-                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-                self.sec_file(ui);
-                self.sec_filaments(ui);
-                self.sec_resolution(ui);
-                self.sec_visibility(ui);
-                self.sec_light(ui);
-                ui.add_space(24.0);
-            });
-        });
-    }
-
-    fn left_camera(&mut self, ui: &mut Ui) {
-        egui::ScrollArea::vertical().id_salt("left_camera").auto_shrink([false, false]).show(ui, |ui| {
-            Frame::NONE.inner_margin(egui::Margin::symmetric(m::MARGIN as i8, 0)).show(ui, |ui| {
-                ui.set_width(m::LEFT_W - 2.0 * m::MARGIN);
-                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-                self.sec_lens(ui);
-                self.sec_output(ui);
-                ui.add_space(24.0);
-            });
-        });
-    }
-
-    fn sec_file(&mut self, ui: &mut Ui) {
-        let tuned = (self.fil_diameter - 1.75).abs() > 1e-3;
-        let open = self.section_head(ui, 0, "FILE", tuned);
-        let Some(doc) = &self.doc else {
-            theme::readout(ui, "FILE", "NONE", tok::MUTED);
-            self.section_end(ui);
-            return;
-        };
-        let name = doc.name.clone();
-        let flavour = doc.paths.report.flavour.label();
-        let warnings = doc.paths.report.warnings.clone();
-        theme::readout(ui, "FILE", &name, tok::INK);
-        theme::readout(ui, "SLICER", flavour, tok::INK);
-        self.plate_picker(ui);
-        self.part_list(ui, open);
-        let wc = if warnings.is_empty() { tok::MUTED } else { tok::WARN };
-        let resp = theme::readout(ui, "WARNINGS", &format!("{}", warnings.len()), wc).interact(Sense::click());
-        if resp.clicked() {
-            self.warnings_open = !self.warnings_open;
-        }
-        if self.warnings_open {
-            for w in &warnings {
-                ui.add(egui::Label::new(egui::RichText::new(w).font(Type::Body.font()).color(tok::MUTED)).wrap());
-            }
-        }
-        if open {
-            if let Some(doc) = &self.doc {
-                let r = &doc.paths.report;
-                theme::readout(ui, "ESTIMATED WIDTHS", &fmt_count(r.estimated_widths), tok::INK);
-                theme::readout(ui, "DEPOSITED", &format!("{:.0} MM³", r.deposited_mm3), tok::INK);
-                let unknown: u32 = r.unknown_commands.values().sum();
-                theme::readout(ui, "UNKNOWN COMMANDS", &fmt_count(unknown as u64), tok::INK);
-                let top: Vec<String> = {
-                    let mut v: Vec<(&String, &u32)> = r.unknown_commands.iter().collect();
-                    v.sort_by(|a, b| b.1.cmp(a.1));
-                    v.into_iter().take(6).map(|(k, n)| format!("{k} ×{n}")).collect()
-                };
-                if !top.is_empty() {
-                    ui.add(egui::Label::new(egui::RichText::new(top.join("  ·  ")).font(Type::Hud.font()).color(tok::FAINT)).wrap());
-                }
-            }
-            theme::param_row(ui, "FILAMENT DIAMETER", &format!("{:.2} MM", self.fil_diameter), tuned);
-            let resp = theme::slider(ui, "fil_d", &mut self.fil_diameter, 1.5..=3.0, 1.75, 0.05);
-            if resp.drag_stopped() || (resp.changed() && !resp.dragged()) {
-                self.reopen_current();
-            }
-        }
-        self.section_end(ui);
-    }
-
-    /// A cell per plate, in rows that fit the column. A click also leaves the assembly.
-    fn plate_picker(&mut self, ui: &mut Ui) {
-        let Some(doc) = self.doc.as_ref().filter(|d| d.plates.len() > 1) else { return };
-        let (plates, current) = (doc.plates.clone(), doc.plate);
-        let many = plates.len() > 4;
-        let mut chosen = None;
-        for row in plates.chunks(if many { 6 } else { 4 }) {
-            let labels: Vec<String> = row.iter().map(|p| if many { format!("{p}") } else { format!("PLATE {p}") }).collect();
-            let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
-            let sel = row.iter().position(|p| Some(*p) == current && !self.assembly.shown);
-            chosen = chosen.or(theme::cells(ui, &refs, sel, true).map(|i| row[i]));
-        }
-        if let Some(plate) = chosen {
-            self.show_assembly(false);
-            if Some(plate) != current {
-                self.reopen_plate(plate);
-            }
-        }
-    }
-
-    /// What the plate or the assembly is made of; in full in the advanced view.
-    fn part_list(&self, ui: &mut Ui, full: bool) {
-        let Some(doc) = &self.doc else { return };
-        let Some(plan) = &doc.assembly else { return };
-        let shown: Vec<_> = plan.parts.iter().filter(|p| self.assembly.shown || Some(p.plate) == doc.plate).collect();
-        theme::readout(ui, "PARTS", &format!("{}", shown.len()), tok::INK);
-        for part in shown.iter().filter(|_| full) {
-            theme::readout(ui, &format!("PLATE {}", part.plate), &part.name.to_uppercase(), tok::MUTED);
-        }
-    }
-
-    fn reopen_plate(&mut self, plate: u32) {
-        if let Some(doc) = &self.doc
-            && let Some(p) = doc.lens_path.clone().or_else(|| self.current_path.clone())
-        {
-            self.open_rotated(p, Some(plate), Some(self.rotation_z));
-        }
-    }
-
-    fn reopen_current(&mut self) {
-        if let Some(p) = self.current_path.clone() {
-            let plate = self.doc.as_ref().and_then(|d| d.plate);
-            self.open_rotated(p, plate, Some(self.rotation_z));
-        }
-    }
-
-    fn sec_filaments(&mut self, ui: &mut Ui) {
-        let open = self.section_head(ui, 1, "FILAMENTS", false);
-        if self.filaments.is_empty() {
-            theme::readout(ui, "TOOLS", "NONE", tok::MUTED);
-        }
-        let mut changed = false;
-        let used: Vec<bool> = match (self.assembly.shown, &self.doc) {
-            (true, _) => self.assembly.used.map(Vec::from).unwrap_or_default(),
-            (false, doc) => doc.as_ref().map(|d| d.paths.tools.iter().map(|t| t.used).collect()).unwrap_or_default(),
-        };
-        for i in 0..self.filaments.len() {
-            if !used.get(i).copied().unwrap_or(true) {
-                continue;
-            }
-            let f = self.filaments[i].clone();
-            let w = ui.available_width();
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::click());
-            if resp.hovered() {
-                ui.painter().rect_filled(rect, 0.0, tok::SUNKEN);
-            }
-            let sw = Rect::from_min_size(Pos2::new(rect.min.x, rect.min.y + 3.0), Vec2::splat(34.0));
-            theme::swatch(ui, sw, color32(f.color));
-            let tx = sw.max.x + 12.0;
-            let name = theme::truncated(ui, &f.name, Type::Body, w - 46.0);
-            theme::text_at(ui, Pos2::new(tx, rect.min.y + 4.0), Align2::LEFT_TOP, &name, Type::Body, tok::INK);
-            let mut j = theme::job(&format!("TD {:.2} MM · {}", f.td_mm, f.hex()), Type::Hud, tok::FAINT);
-            if f.td_estimated {
-                theme::append(&mut j, "  ESTIMATED", Type::Hud, tok::WARN);
-            }
-            let g = ui.painter().layout_job(j);
-            ui.painter().galley(Pos2::new(tx, rect.min.y + 24.0), g, tok::FAINT);
-            if resp.clicked() {
-                self.fil_open = if self.fil_open == Some(i) { None } else { Some(i) };
-            }
-            resp.on_hover_cursor(CursorIcon::PointingHand);
-            let sel = Surface::ALL.iter().position(|s| *s == f.surface);
-            let labels: Vec<&str> = Surface::ALL.iter().map(|s| s.label()).collect();
-            if let Some(k) = theme::cells(ui, &labels, sel, true) {
-                let f = &mut self.filaments[i];
-                if f.surface != Surface::ALL[k] && f.td_estimated {
-                    f.td_mm = td_estimate(f.color, Surface::ALL[k]);
-                }
-                f.surface = Surface::ALL[k];
-                changed = true;
-            }
-            if self.fil_open == Some(i) {
-                // Unfolding list from the library.
-                Frame::NONE.fill(tok::SUNKEN).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    egui::ScrollArea::vertical().id_salt(("lib", i)).max_height(220.0).show(ui, |ui| {
-                        for (k, lf) in self.library.filaments.clone().iter().enumerate() {
-                            let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::click());
-                            if resp.hovered() {
-                                ui.painter().rect_filled(r, 0.0, tok::BG);
-                            }
-                            theme::swatch(ui, Rect::from_min_size(Pos2::new(r.min.x + 4.0, r.min.y + 5.0), Vec2::splat(16.0)), color32(lf.color));
-                            let n = theme::truncated(ui, &lf.name, Type::Body, r.width() - 120.0);
-                            theme::text_at(ui, Pos2::new(r.min.x + 28.0, r.center().y), Align2::LEFT_CENTER, &n, Type::Body, tok::INK);
-                            theme::text_at(
-                                ui,
-                                Pos2::new(r.max.x - 6.0, r.center().y),
-                                Align2::RIGHT_CENTER,
-                                &format!("TD {:.2}", lf.td_mm),
-                                Type::Hud,
-                                tok::FAINT,
-                            );
-                            if resp.clicked() {
-                                let mut nf = lf.clone();
-                                nf.source = Some("library".into());
-                                self.filaments[i] = nf;
-                                self.hex_edit[i] = self.filaments[i].hex();
-                                self.fil_open = None;
-                                changed = true;
-                                let _ = k;
-                            }
-                            resp.on_hover_cursor(CursorIcon::PointingHand);
-                        }
-                    });
-                });
-            }
-            if open {
-                let mut td = self.filaments[i].td_mm;
-                theme::param_row(ui, "TD", &format!("{td:.2} MM"), self.filaments[i].td_estimated);
-                if theme::slider(ui, &format!("td{i}"), &mut td, td_range(f.surface), f.td_mm, 0.05).changed() {
-                    self.filaments[i].td_mm = td;
-                    self.filaments[i].td_estimated = false;
-                    changed = true;
-                }
-                ui.horizontal(|ui| {
-                    if i >= self.hex_edit.len() {
-                        self.hex_edit.resize(i + 1, String::new());
-                    }
-                    let r = theme::text_input(ui, &mut self.hex_edit[i], 110.0, true);
-                    if r.changed()
-                        && let Some(c) = optics::parse_hex(&self.hex_edit[i])
-                    {
-                        self.filaments[i].color = c;
-                        changed = true;
-                    }
-                    if theme::button(ui, "SAVE TO LIBRARY", false, true, 0.0).clicked() {
-                        let mut nf = self.filaments[i].clone();
-                        nf.source = Some("user".into());
-                        match self.library.filaments.iter_mut().find(|x| x.name == nf.name) {
-                            Some(x) => *x = nf,
-                            None => self.library.filaments.push(nf),
-                        }
-                        self.lib_dirty = true;
-                        let _ = self.save_library(); // the footer says how it went
-                    }
-                });
-            }
-            ui.add_space(6.0);
-        }
-        if changed {
-            self.push_filaments();
-        }
-        self.section_end(ui);
-    }
-
-    fn sec_resolution(&mut self, ui: &mut Ui) {
-        let tuned = matches!(self.resolution, Resolution::Custom(_));
-        let open = self.section_head(ui, 2, "RESOLUTION", tuned);
-        let sel = match self.resolution {
-            Resolution::Draft => Some(0),
-            Resolution::Standard => Some(1),
-            Resolution::Hero => Some(2),
-            Resolution::Custom(_) => None,
-        };
-        let nozzle = self.doc.as_ref().map(|d| d.paths.nozzle()).unwrap_or(0.4);
-        if let Some(i) = theme::cells(ui, &["DRAFT", "STANDARD", "HERO"], sel, true) {
-            let r = [Resolution::Draft, Resolution::Standard, Resolution::Hero][i];
-            if r != self.resolution {
-                self.resolution = r;
-                self.rebuild_volume();
-            }
-        }
-        if let Some(doc) = &self.doc {
-            let v = &doc.volume;
-            theme::readout(
-                ui,
-                "",
-                &format!("{:.2} MM · {} VOXELS · {}", v.r, fmt_count(v.stats.occupied + v.stats.core_voxels), fmt_mb(v.stats.bytes)),
-                tok::INK,
-            );
-        } else {
-            theme::readout(ui, "VOXEL", &format!("{:.2} MM", self.resolution.voxel_size(nozzle)), tok::INK);
-        }
-        let hint = "Show the print as the simulation lays it down. The SIMULATION page changes its settings.";
-        let mut sim_on = self.sim.is_on();
-        if theme::toggle(ui, "SIMULATION", &mut sim_on).on_hover_text(hint).changed() {
-            self.sim.switch(sim_on);
-            self.sim_changed(true);
-        }
-        if let Some(name) = self.sim.file.as_deref().and_then(|f| f.file_name()) {
-            theme::readout(ui, "CONFIG", &name.to_string_lossy(), tok::INK);
-        }
-        theme::param_row(ui, "ROTATE Z", &format!("{:+.0}°", self.rotation_z), self.rotation_z != 0.0);
-        let resp = theme::slider(ui, "rot_z", &mut self.rotation_z, -180.0..=180.0, 0.0, 1.0);
-        if resp.drag_stopped() || (resp.changed() && !resp.dragged()) || resp.double_clicked() {
-            self.set_model_rotation(self.rotation_z);
-        }
-        if let Some(i) = theme::cells(ui, &["−90°", "0°", "+90°"], None, true) {
-            match i {
-                0 => self.rotate_model_by(-90.0),
-                1 => self.set_model_rotation(0.0),
-                _ => self.rotate_model_by(90.0),
-            }
-        }
-        if open {
-            theme::param_row(ui, "CUSTOM", &format!("{:.2} MM", self.custom_r), tuned);
-            let resp = theme::slider(ui, "res", &mut self.custom_r, 0.05..=1.0, nozzle / 2.0, 0.01);
-            if resp.drag_stopped() || (resp.changed() && !resp.dragged()) {
-                self.resolution = Resolution::Custom(self.custom_r);
-                self.rebuild_volume();
-            }
-            let b = render::budget(&self.rs.device);
-            theme::readout(ui, "BUDGET", &fmt_mb(b.max_bytes), tok::INK);
-            if let Some(msg) = self.doc.as_ref().and_then(|d| d.volume.downgrade.clone()) {
-                ui.add(egui::Label::new(egui::RichText::new(format!("Auto-downgraded. {msg}")).font(Type::Body.font()).color(tok::WARN)).wrap());
-            }
-        }
-        self.section_end(ui);
-    }
-
-    fn sec_visibility(&mut self, ui: &mut Ui) {
-        let tuned = self.view.color_by != ColorBy::Filament || self.view.cut_highlight;
-        let open = self.section_head(ui, 3, "VISIBILITY", tuned);
-        let mut changed = false;
-        if let Some(doc) = self.doc.as_ref().filter(|_| !self.assembly.shown) {
-            let n = doc.scene.layer_count();
-            let cur = self.view.max_layer.map_or(n, |m| m + 1);
-            theme::param_row(ui, "LAYERS", &format!("1–{cur} OF {n}"), cur != n);
-            let mut v = cur as f32;
-            if theme::slider(ui, "layers", &mut v, 1.0..=n as f32, n as f32, 1.0).changed() {
-                let l = v.round() as u32;
-                self.view.max_layer = if l >= n { None } else { Some(l.saturating_sub(1)) };
-                changed = true;
-            }
-        }
-        for (label, f) in [("WIPE TOWER", Feature::WipeTower), ("SKIRT / BRIM", Feature::SkirtBrim), ("SUPPORTS", Feature::Support)] {
-            let mut on = !self.view.is_hidden(f);
-            if theme::toggle(ui, label, &mut on).changed() {
-                self.view.set_hidden(f, !on);
-                changed = true;
-            }
-        }
-        if open {
-            theme::hud(ui, "COLOUR BY", tok::MUTED);
-            let sel = match self.view.color_by {
-                ColorBy::Filament | ColorBy::Findings => 0,
-                ColorBy::Feature => 1,
-                ColorBy::LayerTime => 2,
-            };
-            if let Some(i) = theme::cells(ui, &["FILAMENT", "FEATURE", "LAYER TIME"], Some(sel), true) {
-                self.view.color_by = [ColorBy::Filament, ColorBy::Feature, ColorBy::LayerTime][i];
-                changed = true;
-            }
-            if theme::toggle(ui, "CUT-FACE HIGHLIGHT", &mut self.view.cut_highlight).changed() {
-                changed = true;
-            }
-        }
-        if changed {
-            self.push_view();
-        }
-        self.section_end(ui);
-    }
-
-    fn sec_light(&mut self, ui: &mut Ui) {
-        let defaults = self.setting.defaults();
-        let o = *self.setting.options();
-        let d = *defaults.options();
-        let tuned = o.backlit || !o.reflections || (o.imperfections - d.imperfections).abs() > 1e-3;
-        let open = self.section_head(ui, 4, "LIGHT", tuned);
-        let dl = Light::default();
-        theme::readout(
-            ui,
-            "AZIMUTH",
-            &format!("{:.0}°", self.light.azimuth_deg),
-            if (self.light.azimuth_deg - dl.azimuth_deg).abs() > 0.5 { tok::ACCENT_INK } else { tok::INK },
-        );
-        theme::readout(
-            ui,
-            "ELEVATION",
-            &format!("{:.0}°", self.light.elevation_deg),
-            if (self.light.elevation_deg - dl.elevation_deg).abs() > 0.5 { tok::ACCENT_INK } else { tok::INK },
-        );
-        theme::label(ui, "Shift-drag in the view to move the light.", Type::Body, tok::FAINT);
-        if open {
-            let s = self.setting.options_mut();
-            theme::hud(ui, "BED PLATE", tok::MUTED);
-            let sel = render::Plate::ALL.iter().position(|p| *p == s.plate);
-            let labels: Vec<&str> = render::Plate::ALL.iter().map(|p| p.label()).collect();
-            if let Some(i) = theme::cells(ui, &labels, sel, true) {
-                s.plate = render::Plate::ALL[i];
-            }
-            theme::toggle(ui, "BACKLIT", &mut s.backlit);
-            theme::toggle(ui, "REFLECTIONS", &mut s.reflections)
-                .on_hover_text("Shiny non-metals (mat, plastic, the print) reflect their surroundings, not only the light");
-            let mut pct = s.imperfections * 100.0;
-            theme::param_row(ui, "IMPERFECTIONS", &format!("{pct:.0}%"), (s.imperfections - d.imperfections).abs() > 1e-3);
-            theme::slider(ui, "imperfections", &mut pct, 0.0..=100.0, d.imperfections * 100.0, 5.0)
-                .on_hover_text("Banding, strings, support scars, layer colour shifts, dust, fingerprints, overhang bloom");
-            s.imperfections = pct / 100.0;
-        }
-        self.push_setting();
-        self.section_end(ui);
-    }
-
-    fn sec_lens(&mut self, ui: &mut Ui) {
-        let defaults = self.setting.defaults();
-        let o = *self.setting.options();
-        let d = *defaults.options();
-        let tuned = o.lens.vignette != d.lens.vignette || (o.lens.vignette_strength - d.lens.vignette_strength).abs() > 1e-3;
-        let open = self.section_head(ui, 5, "LENS", tuned);
-
-        // Lens model.
-        theme::param_row(ui, "LENS", "", false);
-        let mut model = o.lens.model;
-        theme::dropdown(ui, "lens_model", &mut model, &render::LensModel::ALL, |m| m.label().to_string());
-        if model != o.lens.model {
-            self.setting.options_mut().lens.model = model;
-        }
-        let note = if model == render::LensModel::None { "Fitted camera, no distortion." } else { "Full-frame equivalent; zoom moves the camera." };
-        theme::label(ui, note, Type::Body, tok::FAINT);
-
-        // Depth of field: on/off and strength (aperture radius).
-        let s = self.setting.options_mut();
-        theme::toggle(ui, "DEPTH OF FIELD", &mut s.lens.dof);
-        theme::param_row(ui, "STRENGTH", &format!("{:.1} MM", s.lens.aperture_mm), (s.lens.aperture_mm - d.lens.aperture_mm).abs() > 1e-3);
-        if theme::slider(ui, "aperture", &mut s.lens.aperture_mm, 0.0..=15.0, d.lens.aperture_mm, 0.1).changed() && s.lens.aperture_mm > 0.0 {
-            s.lens.dof = true;
-        }
-
-        // What is in focus.
-        theme::hud(ui, "FOCUS", tok::MUTED);
-        let sel = if s.lens.focus.is_some() { 1 } else { 0 };
-        if let Some(i) = theme::cells(ui, &["AUTO", "PICKED"], Some(sel), true) {
-            if i == 0 {
-                s.lens.focus = None;
-            } else if s.lens.focus.is_none() {
-                self.sv.pick_focus = true;
-            }
-        }
-        let auto_target = if self.setting.def.manifest.camera.focus.eq_ignore_ascii_case("top") { "TOP OF THE PRINT" } else { "PRINT CENTRE" };
-        let s = self.setting.options_mut();
-        let target = match s.lens.focus {
-            Some(p) => format!("{:.0}, {:.0}, {:.0} MM", p[0], p[1], p[2]),
-            None => auto_target.to_string(),
-        };
-        theme::readout(ui, "ON", &target, if s.lens.focus.is_some() { tok::ACCENT_INK } else { tok::INK });
-        let armed = self.sv.pick_focus;
-        let w = ui.available_width();
-        if theme::button(ui, if armed { "CLICK IN THE VIEW…" } else { "PICK IN VIEW" }, false, self.doc.is_some(), w).clicked() {
-            self.sv.pick_focus = !armed;
-        }
-        let range = self
-            .shown_scene()
-            .map(|s| {
-                let b = s.bounds().size();
-                b[0].max(b[1]).max(b[2]).max(10.0)
-            })
-            .unwrap_or(50.0)
-            .ceil();
-        let s = self.setting.options_mut();
-        let shift = s.lens.focus_shift_mm;
-        theme::param_row(ui, "FOCUS SHIFT", &format!("{}{:.1} MM", if shift > 0.0 { "+" } else { "" }, shift), shift.abs() > 1e-3);
-        theme::slider(ui, "focus_shift", &mut s.lens.focus_shift_mm, -range..=range, 0.0, 0.5);
-        theme::label(ui, "Nearer ← → farther. Alt-click also focuses.", Type::Body, tok::FAINT);
-
-        if open {
-            let s = self.setting.options_mut();
-            theme::toggle(ui, "VIGNETTE", &mut s.lens.vignette);
-            theme::param_row(ui, "VIGNETTE STRENGTH", &format!("{:.2}", s.lens.vignette_strength), (s.lens.vignette_strength - 1.0).abs() > 1e-3);
-            theme::slider(ui, "vig", &mut s.lens.vignette_strength, 0.0..=2.0, 1.0, 0.05);
-        }
-        self.push_setting();
-        self.section_end(ui);
-    }
-
-    /// The look dropdown (always shown, next to SAVE IMAGE) and, in the advanced view, its strength.
-    fn look_picker(&mut self, ui: &mut Ui, advanced: bool) {
-        let defs = self.looks.all().to_vec();
-        if defs.is_empty() {
-            return;
-        }
-        let mut sel = defs.iter().position(|d| d.id.eq_ignore_ascii_case(&self.look)).unwrap_or(0);
-        let resp_changed = theme::dropdown(ui, "look", &mut sel, &(0..defs.len()).collect::<Vec<_>>(), |i| format!("LOOK · {}", defs[*i].label));
-        if resp_changed {
-            self.look = defs[sel].id.clone();
-        }
-        if advanced && !defs[sel].look.is_identity() {
-            let mut pct = self.look_strength * 100.0;
-            theme::param_row(ui, "LOOK STRENGTH", &format!("{pct:.0}%"), self.look_strength < 1.0);
-            if theme::slider(ui, "look_strength", &mut pct, 0.0..=100.0, 100.0, 5.0).changed() {
-                self.look_strength = (pct / 100.0).clamp(0.0, 1.0);
-            }
-        }
-    }
-
-    fn sec_output(&mut self, ui: &mut Ui) {
-        let tuned = self.samples != 512 || !self.denoise || !self.adaptive || !self.png_meta || self.look_strength < 1.0 || self.preview_fast;
-        let open = self.section_head(ui, 6, "OUTPUT", tuned);
-        let sel = match self.output {
-            OutputSize::S1080 => 0,
-            OutputSize::S2048 => 1,
-            OutputSize::S4096 => 2,
-            OutputSize::View => 3,
-        };
-        if let Some(i) = theme::cells(ui, &["1080", "2048", "4096", "VIEW"], Some(sel), true) {
-            self.output = [OutputSize::S1080, OutputSize::S2048, OutputSize::S4096, OutputSize::View][i];
-        }
-        // The look may change the aspect (Phone 4:3, DSLR 3:2).
-        let s = self.develop().framing(self.output_size()).size;
-        theme::readout(ui, "IMAGE", &format!("{} × {} PX", s[0], s[1]), tok::INK);
-        self.look_picker(ui, open);
-        let w = ui.available_width();
-        if let Some((f, text)) = self.export_progress() {
-            theme::readout(ui, "RENDERING IMAGE", &text, tok::ACCENT_INK);
-            theme::progress_bar(ui, f);
-            if theme::button(ui, "CANCEL", false, true, w).on_hover_text("Stop rendering; nothing is saved (Esc)").clicked() {
-                self.cancel_export();
-            }
-        } else if theme::button(ui, "SAVE IMAGE", true, self.doc.is_some(), w).clicked() {
-            self.save_image();
-        }
-        if open {
-            let mut sp = self.samples as f32;
-            theme::param_row(ui, "SAMPLES", &format!("{}", self.samples), self.samples != 512);
-            if theme::slider(ui, "spp", &mut sp, 64.0..=2048.0, 512.0, 64.0).changed() {
-                self.samples = sp as u32;
-            }
-            theme::toggle(ui, "DENOISE", &mut self.denoise);
-            theme::toggle(ui, "ADAPTIVE", &mut self.adaptive).on_hover_text(
-                "Stop tracing 8 × 8 tiles whose luminance has converged: the same quality for less time at high sample counts. Off traces every tile to the full count.",
-            );
-            theme::toggle(ui, "PNG METADATA", &mut self.png_meta);
-            theme::toggle(ui, "FAST PREVIEW (16 SPP)", &mut self.preview_fast).on_hover_text(
-                "Stop the viewport's path tracing at 16 samples: noisier, but settles fast for testing. Saved images keep their own sample count.",
-            );
-        }
-        self.section_end(ui);
-    }
-
     // ---------------------------------------------------------------- main area (view page)
-
-    fn main_view(&mut self, ui: &mut Ui) {
-        let full = ui.max_rect().shrink(m::MARGIN);
-        // Eyebrow row.
-        let row = Rect::from_min_size(full.min, Vec2::new(full.width(), m::CONTROL_H));
-        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        // The eyebrow number follows the last section of the left column.
-        let no = match self.page {
-            Page::Camera => "03",
-            Page::Simulation | Page::Optimize => "02",
-            Page::Inspect => "04",
-            _ => "06",
-        };
-        theme::eyebrow(&mut c, "RENDER");
-        let mut rc = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        if self.page != Page::Inspect && (!self.assembly.shown || self.calibrating) {
-            let tabs = [Tab::View, Tab::Layers];
-            let tsel = if self.page == Page::Simulation && self.calibrating { None } else { tabs.iter().position(|t| *t == self.tab) };
-            if let Some(i) = theme::cells(&mut rc, &["VIEW", "LAYERS"], tsel, false) {
-                self.tab = tabs[i];
-                self.calibrating = false;
-            }
-            rc.add_space(12.0);
-        }
-        // Scenes: cells for up to four, a dropdown beyond that.
-        let defs: Vec<std::sync::Arc<SettingDef>> = self.catalog.all().to_vec();
-        let ksel = defs.iter().position(|d| d.id == self.setting.id());
-        if defs.len() <= 4 {
-            let labels: Vec<&str> = defs.iter().map(|d| d.label.as_str()).collect();
-            if let Some(i) = theme::cells(&mut rc, &labels, ksel, false) {
-                self.set_scene(defs[i].clone());
-            }
-        } else {
-            let (r, _) = rc.allocate_exact_size(Vec2::new(200.0, m::CONTROL_H), Sense::hover());
-            let mut dc = rc.new_child(egui::UiBuilder::new().max_rect(r));
-            let mut cur = ksel.unwrap_or(0);
-            let idx: Vec<usize> = (0..defs.len()).collect();
-            if theme::dropdown(&mut dc, "scene_pick", &mut cur, &idx, |i| defs[*i].label.clone()) {
-                self.set_scene(defs[cur].clone());
-            }
-        }
-        if self.doc.as_ref().is_some_and(|d| d.assembly.is_some()) {
-            rc.add_space(12.0);
-            if let Some(i) = theme::cells(&mut rc, &["PLATES", "ASSEMBLY"], Some(usize::from(self.assembly.shown)), false) {
-                self.show_assembly(i == 1);
-            }
-        }
-        if self.page == Page::Simulation && self.calibrating {
-            let rect = Rect::from_min_max(Pos2::new(full.min.x, row.max.y + 12.0), full.max);
-            if calibrate::show(ui, rect, &mut self.wizard, &mut self.sim.config) {
-                self.sim.switch(true);
-                self.sim_changed(true);
-                self.calibrating = false;
-            }
-            return;
-        }
-        // Viewport.
-        let hint_h = 22.0;
-        let vrect = Rect::from_min_max(Pos2::new(full.min.x, row.max.y + 12.0), Pos2::new(full.max.x, full.max.y - hint_h));
-        let ppp = ui.ctx().pixels_per_point();
-        self.viewport_px = [(vrect.width() * ppp) as u32, (vrect.height() * ppp) as u32];
-        ui.painter().rect_filled(vrect, 0.0, tok::SUNKEN);
-        let tab = self.shown_tab();
-        let side_w = match tab {
-            Tab::Layers if self.doc.is_some() => 46.0,
-            _ => 0.0,
-        };
-        let img_rect = Rect::from_min_max(vrect.min, Pos2::new(vrect.max.x - side_w, vrect.max.y));
-        if let Some(scene) = self.shown_scene().cloned() {
-            self.sv.max_samples = self.preview_samples();
-            // The still image needs the GPU; keep the last viewport image meanwhile.
-            self.sv.paused = self.export.is_some();
-            self.sv.denoise = true;
-            #[cfg(test)]
-            {
-                self.picture = Some(img_rect);
-            }
-            let mut lamp = self.lamp();
-            let r = self.sv.show_in(ui, img_rect, &scene, &mut self.camera, lamp.as_mut().unwrap_or(&mut self.light));
-            // The setting of the INSPECT page is not the user's.
-            if r.focused.is_some() && self.page != Page::Inspect {
-                self.setting = scene.setting();
-                self.push_setting();
-            }
-            if self.page == Page::Inspect {
-                self.inspect_view(ui, img_rect, &scene, &r.response);
-            } else if let Some(h) = r.hover
-                && ui.input(|i| i.pointer.is_still())
-            {
-                let fname = self.filaments.get(h.filament as usize).map(|f| f.name.clone()).unwrap_or_default();
-                let part = h.part.and_then(|i| self.doc.as_ref()?.assembly.as_ref()?.parts.get(i as usize));
-                let part = part.map(|p| format!("{} · ", p.name.to_uppercase())).unwrap_or_default();
-                r.response.on_hover_ui_at_pointer(|ui| {
-                    let text = format!("{part}LAYER {} · {} · {}", h.layer + 1, h.feature.label(), fname.to_uppercase());
-                    theme::label(ui, &text, Type::Hud, tok::INK);
-                });
-            }
-            if tab == Tab::Layers {
-                self.layer_rail(ui, Rect::from_min_max(Pos2::new(img_rect.max.x, vrect.min.y), vrect.max));
-            }
-            // Icon buttons in the view's top-right corner.
-            let layers = !self.assembly.shown && self.page != Page::Inspect;
-            let w = if !layers { m::CONTROL_H } else { 2.0 * m::CONTROL_H + 8.0 };
-            let ir = Rect::from_min_size(Pos2::new(img_rect.max.x - 12.0 - w, img_rect.min.y + 12.0), Vec2::new(w, m::CONTROL_H));
-            let mut ic = ui.new_child(egui::UiBuilder::new().max_rect(ir).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            if layers && theme::icon_button(&mut ic, Icon::Layers, "Layers").clicked() {
-                self.tab = if self.tab == Tab::Layers { Tab::View } else { Tab::Layers };
-            }
-            if theme::icon_button(&mut ic, Icon::Fit, "Hero camera (Home)").clicked() {
-                self.camera = Camera::hero_for(&self.setting.def);
-            }
-        } else if self.assembly.shown {
-            theme::text_at(ui, img_rect.center(), Align2::CENTER_CENTER, "Reading the plates…", Type::Display(26), tok::INK_STRONG);
-        } else {
-            self.empty_state(ui, img_rect);
-        }
-        // Hint line.
-        let hint = "DRAG ORBITS · SHIFT-DRAG MOVES THE LIGHT · RIGHT-DRAG PANS · SCROLL ZOOMS · ALT-CLICK FOCUSES · DOUBLE-CLICK RESETS";
-        let hint = match (self.page, self.inspect.selected) {
-            (Page::Inspect, None) => {
-                "CLICK A RING TO LOOK AT IT · N / P NEXT AND PREVIOUS · POINT AT A LINE TO MEASURE IT · DRAG ORBITS · SCROLL ZOOMS"
-            }
-            (Page::Inspect, Some(_)) => "N / P NEXT AND PREVIOUS · X CUTS IT OPEN · ESC GOES BACK · POINT AT A LINE TO MEASURE IT · DRAG ORBITS",
-            _ => hint,
-        };
-        let hint = theme::truncated(ui, hint, Type::Hud, full.width());
-        theme::text_at(ui, Pos2::new(full.min.x, full.max.y - hint_h * 0.5 + 4.0), Align2::LEFT_CENTER, &hint, Type::Hud, tok::FAINT);
-    }
-
-    fn layer_rail(&mut self, ui: &mut Ui, rect: Rect) {
-        let Some(doc) = &self.doc else { return };
-        let n = doc.scene.layer_count().max(1);
-        let cur = self.view.max_layer.map_or(n, |m| m + 1);
-        let track = Rect::from_min_max(Pos2::new(rect.center().x - 1.0, rect.min.y + 34.0), Pos2::new(rect.center().x + 1.0, rect.max.y - 34.0));
-        let resp = ui.interact(rect, ui.scope_id().with("layer_rail"), Sense::click_and_drag());
-        if (resp.dragged() || resp.clicked())
-            && let Some(p) = resp.interact_pointer_pos()
-        {
-            let t = ((track.max.y - p.y) / track.height()).clamp(0.0, 1.0);
-            let l = ((t * (n - 1) as f32).round() as u32 + 1).clamp(1, n);
-            self.view.max_layer = if l >= n { None } else { Some(l - 1) };
-            self.push_view();
-        }
-        if resp.double_clicked() {
-            self.view.max_layer = None;
-            self.push_view();
-        }
-        let y = track.max.y - (cur - 1) as f32 / (n - 1).max(1) as f32 * track.height();
-        let p = ui.painter();
-        p.rect_filled(track, 0.0, tok::LINE_STRONG);
-        p.rect_filled(Rect::from_min_max(Pos2::new(track.min.x, y), track.max), 0.0, tok::ACCENT);
-        p.rect_filled(
-            Rect::from_center_size(Pos2::new(track.center().x, y), Vec2::new(18.0, 10.0)),
-            0.0,
-            if resp.hovered() { tok::INK_STRONG } else { tok::INVERT_BG },
-        );
-        theme::text_at(ui, Pos2::new(rect.center().x, rect.min.y + 14.0), Align2::CENTER_CENTER, &format!("{cur}"), Type::Hud, tok::OVERLAY);
-        theme::text_at(ui, Pos2::new(rect.center().x, rect.max.y - 14.0), Align2::CENTER_CENTER, "1", Type::Hud, tok::FAINT);
-    }
-
-    fn empty_state(&mut self, ui: &mut Ui, rect: Rect) {
-        let c = rect.center();
-        let loading = self.load.as_ref().map(|j| j.progress());
-        theme::text_at(ui, Pos2::new(c.x, c.y - 40.0), Align2::CENTER_CENTER, "Drop a G-code file", Type::Display(26), tok::INK_STRONG);
-        theme::text_at(ui, Pos2::new(c.x, c.y - 6.0), Align2::CENTER_CENTER, "or open one · .gcode · .gcode.3mf · .lens", Type::Body, tok::MUTED);
-        let bw = theme::text_size(ui, "OPEN", Type::Label).x + 2.0 * m::BUTTON_PAD;
-        let br = Rect::from_center_size(Pos2::new(c.x, c.y + 40.0), Vec2::new(bw, m::CONTROL_H));
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(br));
-        if theme::button(&mut child, "OPEN", false, true, 0.0).clicked() {
-            self.open_dialog();
-        }
-        if let Some((stage, f)) = loading {
-            theme::text_at(ui, Pos2::new(c.x, c.y + 84.0), Align2::CENTER_CENTER, &format!("{stage} {:.0}%", f * 100.0), Type::Hud, tok::ACCENT_INK);
-        }
-    }
 
     // ---------------------------------------------------------------- simulation page
 
@@ -2507,28 +1821,32 @@ impl App {
             Some(optimize::Action::Save) => self.save_optimized(),
             Some(optimize::Action::Open(path)) => {
                 self.open(path, None);
-                self.page = Page::View;
+                self.page = Page::Preview;
             }
             _ => {}
         }
     }
 
     fn choose_project(&mut self) {
-        if self.headless {
-            return;
-        }
-        let Some(path) = rfd::FileDialog::new().add_filter("Bambu Studio project", &["3mf"]).pick_file() else { return };
+        self.ask(Purpose::Project, Kind::Open, ("Bambu Studio project", &["3mf"]), None);
+    }
+
+    fn read_project(&mut self, path: &std::path::Path) {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let read = std::fs::read(&path).map_err(|e| format!("Couldn't read {name}: {e}."));
+        let read = std::fs::read(path).map_err(|e| format!("Couldn't read {name}: {e}."));
         if let Err(e) = read.and_then(|bytes| self.optimize.choose(name, bytes)) {
             self.tell("THIS PROJECT CAN'T BE USED", e);
         }
     }
 
     fn save_optimized(&mut self) {
-        let Some(found) = self.optimize.found.as_ref().filter(|_| !self.headless) else { return };
-        let dialog = rfd::FileDialog::new().add_filter("Bambu Studio project", &["3mf"]).set_file_name(self.optimize.file_name());
-        let Some(path) = dialog.save_file() else { return };
+        if self.optimize.found.is_some() {
+            self.ask(Purpose::SaveProject, Kind::Save, ("Bambu Studio project", &["3mf"]), Some(self.optimize.file_name()));
+        }
+    }
+
+    fn write_project(&mut self, path: PathBuf) {
+        let Some(found) = &self.optimize.found else { return };
         match std::fs::write(&path, &found.file) {
             Ok(()) => {
                 self.status = (StatusKind::Ready, "SAVED".into(), path.display().to_string());
@@ -2552,193 +1870,6 @@ impl App {
     }
 
     // ---------------------------------------------------------------- filaments page
-
-    fn left_library(&mut self, ui: &mut Ui) {
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            Frame::NONE.inner_margin(egui::Margin::symmetric(m::MARGIN as i8, 0)).show(ui, |ui| {
-                ui.set_width(m::LEFT_W - 2.0 * m::MARGIN);
-                ui.add_space(18.0);
-                theme::eyebrow(ui, "LIBRARY");
-                ui.add_space(12.0);
-                for (i, f) in self.library.filaments.clone().iter().enumerate() {
-                    let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
-                    let sel = i == self.lib_sel;
-                    let marked = self.lib_marked.contains(&i);
-                    if sel || marked {
-                        ui.painter().rect_filled(r, 0.0, tok::SUNKEN);
-                        if sel {
-                            ui.painter().rect_filled(Rect::from_min_size(r.min, Vec2::new(2.0, r.height())), 0.0, tok::ACCENT);
-                        }
-                    } else if resp.hovered() {
-                        ui.painter().rect_filled(r, 0.0, tok::SUNKEN);
-                    }
-                    theme::swatch(ui, Rect::from_min_size(Pos2::new(r.min.x + 8.0, r.min.y + 7.0), Vec2::splat(20.0)), color32(f.color));
-                    let n = theme::truncated(ui, &f.name, Type::Body, r.width() - 110.0);
-                    theme::text_at(
-                        ui,
-                        Pos2::new(r.min.x + 38.0, r.center().y),
-                        Align2::LEFT_CENTER,
-                        &n,
-                        Type::Body,
-                        if sel || marked { tok::INK_STRONG } else { tok::INK },
-                    );
-                    theme::text_at(
-                        ui,
-                        Pos2::new(r.max.x - 4.0, r.center().y),
-                        Align2::RIGHT_CENTER,
-                        &format!("TD {:.2}", f.td_mm),
-                        Type::Hud,
-                        tok::FAINT,
-                    );
-                    if resp.clicked() {
-                        let (cmd, shift) = ui.ctx().input(|i| (i.modifiers.command, i.modifiers.shift));
-                        let (sel, marked) = marked_after_click(self.lib_sel, &self.lib_marked, i, cmd, shift);
-                        self.lib_sel = sel;
-                        self.lib_marked = marked;
-                        if let Some(f) = self.library.filaments.get(sel) {
-                            self.lib_hex = f.hex();
-                        }
-                    }
-                    resp.on_hover_cursor(CursorIcon::PointingHand);
-                }
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if theme::button(ui, "NEW", false, true, 0.0).clicked() {
-                        self.library.filaments.push(Filament::from_color("New filament", [200, 200, 200]));
-                        self.lib_sel = self.library.filaments.len() - 1;
-                        self.lib_hex = "#C8C8C8".into();
-                        self.lib_marked.clear();
-                        self.lib_dirty = true;
-                    }
-                    if theme::button(ui, "DELETE", false, !self.library.filaments.is_empty(), 0.0).clicked() && !self.library.filaments.is_empty() {
-                        self.library.filaments.remove(self.lib_sel.min(self.library.filaments.len() - 1));
-                        self.lib_sel = self.lib_sel.saturating_sub(1);
-                        self.lib_marked.clear();
-                        self.lib_dirty = true;
-                    }
-                });
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if theme::button(ui, "IMPORT", false, true, 0.0).clicked() {
-                        self.import_dialog();
-                    }
-                    let n = self.lib_marked.len().max(1);
-                    let label = if n > 1 { format!("EXPORT {n}") } else { "EXPORT".to_string() };
-                    if theme::button(ui, &label, false, !self.library.filaments.is_empty(), 0.0).clicked() {
-                        self.export_library();
-                    }
-                });
-                ui.add_space(6.0);
-                let hint = if self.is_mac {
-                    "⌘-click or Shift-click chooses several to export."
-                } else {
-                    "Ctrl-click or Shift-click chooses several to export."
-                };
-                theme::label(ui, hint, Type::Body, tok::FAINT);
-                ui.add_space(24.0);
-            });
-        });
-    }
-
-    fn main_library(&mut self, ui: &mut Ui) {
-        let full = ui.max_rect().shrink(m::MARGIN);
-        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(full).layout(egui::Layout::top_down(egui::Align::Min)));
-        let ui = &mut c;
-        ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-        theme::eyebrow(ui, "EDITOR");
-        ui.add_space(12.0);
-        if self.library.filaments.is_empty() {
-            theme::label(ui, "The library is empty.", Type::Body, tok::MUTED);
-            return;
-        }
-        let i = self.lib_sel.min(self.library.filaments.len() - 1);
-        let col = 420.0f32.min(full.width() * 0.5);
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| {
-                ui.set_width(col);
-                let f = &mut self.library.filaments[i];
-                theme::hud(ui, "NAME", tok::MUTED);
-                if theme::text_input(ui, &mut f.name, col, false).changed() {
-                    self.lib_dirty = true;
-                }
-                theme::hud(ui, "COLOUR", tok::MUTED);
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(Vec2::splat(m::CONTROL_H), Sense::hover());
-                    theme::swatch(ui, r, color32(f.color));
-                    if theme::text_input(ui, &mut self.lib_hex, 120.0, true).changed()
-                        && let Some(c) = optics::parse_hex(&self.lib_hex)
-                    {
-                        f.color = c;
-                        self.lib_dirty = true;
-                    }
-                    let mut rgb = f.color;
-                    if ui.color_edit_button_srgb(&mut rgb).changed() {
-                        f.color = rgb;
-                        self.lib_hex = optics::to_hex(rgb);
-                        self.lib_dirty = true;
-                    }
-                });
-                theme::param_row(ui, "TD", &format!("{:.2} MM{}", f.td_mm, if f.td_estimated { " · ESTIMATED" } else { "" }), f.td_estimated);
-                let est = td_estimate(f.color, f.surface);
-                if theme::slider(ui, "lib_td", &mut f.td_mm, td_range(f.surface), est, 0.05).changed() {
-                    f.td_estimated = false;
-                    self.lib_dirty = true;
-                }
-                theme::hud(ui, "SURFACE", tok::MUTED);
-                let sel = Surface::ALL.iter().position(|s| *s == f.surface);
-                let labels: Vec<&str> = Surface::ALL.iter().map(|s| s.label()).collect();
-                if let Some(k) = theme::cells(ui, &labels, sel, true) {
-                    f.surface = Surface::ALL[k];
-                    self.lib_dirty = true;
-                }
-                let src = f.source.clone().unwrap_or_else(|| "user".into());
-                theme::readout(ui, "SOURCE", &src.to_uppercase(), tok::INK);
-                theme::label(ui, "TD: the thickness at which 5% of the light still gets through.", Type::Body, tok::FAINT);
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let can = self.lib_dirty && self.library_path.is_some();
-                    if theme::button(ui, "SAVE LIBRARY", true, can, 0.0).clicked() {
-                        let _ = self.save_library(); // the footer says how it went
-                    }
-                    if self.lib_dirty {
-                        theme::hud(ui, "UNSAVED CHANGES", tok::WARN);
-                    }
-                });
-            });
-            ui.add_space(32.0);
-            ui.vertical(|ui| {
-                theme::hud(ui, "LAYER WEDGE", tok::MUTED);
-                let f = self.library.filaments[i].clone();
-                // Twelve layers have to fit beside the editor, in the smallest window too.
-                let cell = (ui.available_width() / 12.0).floor().min(30.0);
-                for (label, under) in [("OVER BLACK", [0.0f32; 3]), ("OVER WHITE", [1.0f32; 3])] {
-                    theme::hud(ui, label, tok::FAINT);
-                    let (r, _) = ui.allocate_exact_size(Vec2::new(cell * 12.0, cell), Sense::hover());
-                    for k in 0..12 {
-                        let t = (k + 1) as f32 * 0.2;
-                        let c = optics::column_color(&[(&f, t)], under);
-                        let s = optics::linear_to_srgb8(c);
-                        let rr = Rect::from_min_size(Pos2::new(r.min.x + k as f32 * cell, r.min.y), Vec2::splat(cell));
-                        ui.painter().rect_filled(rr, 0.0, color32(s));
-                    }
-                    ui.painter().rect_stroke(r, 0.0, Stroke::new(1.0, tok::LINE_STRONG), StrokeKind::Inside);
-                }
-                let (r, _) = ui.allocate_exact_size(Vec2::new(cell * 12.0, 14.0), Sense::hover());
-                for k in [0usize, 4, 8, 11] {
-                    theme::text_at(
-                        ui,
-                        Pos2::new(r.min.x + (k as f32 + 0.5) * cell, r.center().y),
-                        Align2::CENTER_CENTER,
-                        &format!("{}", k + 1),
-                        Type::Hud,
-                        tok::FAINT,
-                    );
-                }
-                let note = egui::RichText::new("Layers of 0.20 mm, computed with the optics model.").font(Type::Body.font()).color(tok::FAINT);
-                ui.add(egui::Label::new(note).wrap());
-            });
-        });
-    }
 }
 
 #[cfg(test)]

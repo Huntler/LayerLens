@@ -279,6 +279,19 @@ fn tidy(value: f32, p: &Parameter) -> f32 {
     format!("{value:.*}", -digits as usize).parse().unwrap_or(value)
 }
 
+/// The kind of printer in words. True when it was changed.
+pub fn printer_type(ui: &mut Ui, kind: &mut Option<Kinematics>) -> bool {
+    let kinds = [None, Some(Kinematics::Bedslinger), Some(Kinematics::Corexy)];
+    let hints = [
+        "Taken from the file, where it says so",
+        "The bed carries the print back and forth: Bambu A1, Prusa MK, Ender 3",
+        "The bed only goes down: Bambu P1 and X1, Prusa Core One, Voron",
+    ];
+    let sel = kinds.iter().position(|k| k == kind);
+    let Some(i) = theme::cells_with_hints(ui, &["NOT SURE", "BED MOVES", "HEAD MOVES"], &hints, sel, true) else { return false };
+    std::mem::replace(kind, kinds[i]) != kinds[i]
+}
+
 fn choice(ui: &mut Ui, path: &str, note: &str, config: &mut SimConfig) -> bool {
     let Some(c) = SimConfig::choices().iter().find(|c| c.path == path) else { return false };
     heading(ui, c.label, note, c.help, 0.0);
