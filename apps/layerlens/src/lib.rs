@@ -8,12 +8,16 @@ mod bambu;
 mod calibrate;
 mod camera;
 mod cli;
+#[allow(dead_code)]
+mod dialogs;
 mod filaments;
 mod inspect;
 mod jobs;
 mod lens;
 mod load;
 mod optimize;
+#[allow(dead_code)]
+mod prefs;
 mod quit;
 mod scenes;
 mod screenshot;
@@ -21,6 +25,8 @@ mod sim;
 mod simulator;
 mod startup;
 mod theme;
+#[allow(dead_code)]
+mod tour;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;

@@ -217,7 +217,7 @@ pub fn panel(ui: &mut Ui, state: &mut State, open: &Source) -> Option<Action> {
             ui.set_width(m::LEFT_W - 2.0 * m::MARGIN);
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
             ui.add_space(18.0);
-            theme::eyebrow(ui, "01", "OPTIMIZE");
+            theme::eyebrow(ui, "OPTIMIZE");
             ui.add_space(6.0);
             text(ui, "Slices the part with other settings, simulates each version, and learns which print it best.", tok::MUTED);
             let running = state.job.is_some();

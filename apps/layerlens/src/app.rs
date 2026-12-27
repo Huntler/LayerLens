@@ -1745,11 +1745,11 @@ impl App {
 
     // ---------------------------------------------------------------- left column (view page)
 
-    fn section_head(&mut self, ui: &mut Ui, idx: usize, num: &str, name: &str, tuned: bool) -> bool {
+    fn section_head(&mut self, ui: &mut Ui, idx: usize, name: &str, tuned: bool) -> bool {
         ui.add_space(18.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 14.0), Sense::hover());
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-        theme::eyebrow(&mut c, num, name);
+        theme::eyebrow(&mut c, name);
         let mut open = self.adv[idx];
         theme::advanced_switch(ui, Pos2::new(rect.max.x, rect.center().y), &mut open, tuned);
         self.adv[idx] = open;
@@ -1794,7 +1794,7 @@ impl App {
 
     fn sec_file(&mut self, ui: &mut Ui) {
         let tuned = (self.fil_diameter - 1.75).abs() > 1e-3;
-        let open = self.section_head(ui, 0, "01", "FILE", tuned);
+        let open = self.section_head(ui, 0, "FILE", tuned);
         let Some(doc) = &self.doc else {
             theme::readout(ui, "FILE", "NONE", tok::MUTED);
             self.section_end(ui);
@@ -1889,7 +1889,7 @@ impl App {
     }
 
     fn sec_filaments(&mut self, ui: &mut Ui) {
-        let open = self.section_head(ui, 1, "02", "FILAMENTS", false);
+        let open = self.section_head(ui, 1, "FILAMENTS", false);
         if self.filaments.is_empty() {
             theme::readout(ui, "TOOLS", "NONE", tok::MUTED);
         }
@@ -2009,7 +2009,7 @@ impl App {
 
     fn sec_resolution(&mut self, ui: &mut Ui) {
         let tuned = matches!(self.resolution, Resolution::Custom(_));
-        let open = self.section_head(ui, 2, "03", "RESOLUTION", tuned);
+        let open = self.section_head(ui, 2, "RESOLUTION", tuned);
         let sel = match self.resolution {
             Resolution::Draft => Some(0),
             Resolution::Standard => Some(1),
@@ -2074,7 +2074,7 @@ impl App {
 
     fn sec_visibility(&mut self, ui: &mut Ui) {
         let tuned = self.view.color_by != ColorBy::Filament || self.view.cut_highlight;
-        let open = self.section_head(ui, 3, "04", "VISIBILITY", tuned);
+        let open = self.section_head(ui, 3, "VISIBILITY", tuned);
         let mut changed = false;
         if let Some(doc) = self.doc.as_ref().filter(|_| !self.assembly.shown) {
             let n = doc.scene.layer_count();
@@ -2120,7 +2120,7 @@ impl App {
         let o = *self.setting.options();
         let d = *defaults.options();
         let tuned = o.backlit || !o.reflections || (o.imperfections - d.imperfections).abs() > 1e-3;
-        let open = self.section_head(ui, 4, "05", "LIGHT", tuned);
+        let open = self.section_head(ui, 4, "LIGHT", tuned);
         let dl = Light::default();
         theme::readout(
             ui,
@@ -2161,7 +2161,7 @@ impl App {
         let o = *self.setting.options();
         let d = *defaults.options();
         let tuned = o.lens.vignette != d.lens.vignette || (o.lens.vignette_strength - d.lens.vignette_strength).abs() > 1e-3;
-        let open = self.section_head(ui, 5, "01", "LENS", tuned);
+        let open = self.section_head(ui, 5, "LENS", tuned);
 
         // Lens model.
         theme::param_row(ui, "LENS", "", false);
@@ -2249,7 +2249,7 @@ impl App {
 
     fn sec_output(&mut self, ui: &mut Ui) {
         let tuned = self.samples != 512 || !self.denoise || !self.adaptive || !self.png_meta || self.look_strength < 1.0 || self.preview_fast;
-        let open = self.section_head(ui, 6, "02", "OUTPUT", tuned);
+        let open = self.section_head(ui, 6, "OUTPUT", tuned);
         let sel = match self.output {
             OutputSize::S1080 => 0,
             OutputSize::S2048 => 1,
@@ -2305,7 +2305,7 @@ impl App {
             Page::Inspect => "04",
             _ => "06",
         };
-        theme::eyebrow(&mut c, no, "RENDER");
+        theme::eyebrow(&mut c, "RENDER");
         let mut rc = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
         if self.page != Page::Inspect && (!self.assembly.shown || self.calibrating) {
             let tabs = [Tab::View, Tab::Layers];
@@ -2558,7 +2558,7 @@ impl App {
             Frame::NONE.inner_margin(egui::Margin::symmetric(m::MARGIN as i8, 0)).show(ui, |ui| {
                 ui.set_width(m::LEFT_W - 2.0 * m::MARGIN);
                 ui.add_space(18.0);
-                theme::eyebrow(ui, "01", "LIBRARY");
+                theme::eyebrow(ui, "LIBRARY");
                 ui.add_space(12.0);
                 for (i, f) in self.library.filaments.clone().iter().enumerate() {
                     let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
@@ -2645,7 +2645,7 @@ impl App {
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(full).layout(egui::Layout::top_down(egui::Align::Min)));
         let ui = &mut c;
         ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-        theme::eyebrow(ui, "02", "EDITOR");
+        theme::eyebrow(ui, "EDITOR");
         ui.add_space(12.0);
         if self.library.filaments.is_empty() {
             theme::label(ui, "The library is empty.", Type::Body, tok::MUTED);

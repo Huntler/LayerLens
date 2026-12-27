@@ -300,7 +300,7 @@ pub fn panel(ui: &mut Ui, state: &mut State, found: Option<&Inspection>, status:
             ui.set_width(m::LEFT_W - 2.0 * m::MARGIN);
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
             ui.add_space(18.0);
-            theme::eyebrow(ui, "01", "INSPECTION");
+            theme::eyebrow(ui, "INSPECTION");
             ui.add_space(8.0);
             match found {
                 Some(found) => {
@@ -535,7 +535,7 @@ fn lists(ui: &mut Ui, state: &mut State, found: &Inspection) -> Option<Action> {
     ui.spacing_mut().item_spacing.y = 2.0;
     if !found.report.joints.is_empty() {
         ui.add_space(14.0);
-        theme::eyebrow(ui, "02", "FIT");
+        theme::eyebrow(ui, "FIT");
         ui.add_space(8.0);
         for &item in &items {
             let Item::Joint(i) = item else { continue };
@@ -560,7 +560,7 @@ fn lists(ui: &mut Ui, state: &mut State, found: &Inspection) -> Option<Action> {
         tolerances(ui, &mut state.tolerances);
     }
     ui.add_space(14.0);
-    theme::eyebrow(ui, if found.report.joints.is_empty() { "02" } else { "03" }, "FLAWS");
+    theme::eyebrow(ui, "FLAWS");
     for kind in Kind::ALL {
         let own: Vec<(usize, &Finding)> = items
             .iter()

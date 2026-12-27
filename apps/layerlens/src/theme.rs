@@ -22,7 +22,7 @@ pub mod tok {
     pub const INK: Color32 = Color32::from_rgb(0xF2, 0xF1, 0xEE);
     pub const INK_STRONG: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
     pub const MUTED: Color32 = ink_a(153);
-    pub const FAINT: Color32 = ink_a(97);
+    pub const FAINT: Color32 = ink_a(128);
     pub const LINE: Color32 = ink_a(38);
     pub const LINE_STRONG: Color32 = ink_a(102);
     pub const ACCENT: Color32 = Color32::from_rgb(0x8B, 0x5C, 0xF6);
@@ -41,7 +41,7 @@ pub mod m {
     pub const CONTROL_H: f32 = 34.0;
     pub const HEADER_H: f32 = 56.0;
     pub const FOOTER_H: f32 = 32.0;
-    pub const LEFT_W: f32 = 340.0;
+    pub const LEFT_W: f32 = 356.0;
     pub const MARGIN: f32 = 20.0;
     pub const BUTTON_PAD: f32 = 16.0;
     pub const CELL_PAD: f32 = 12.0;
@@ -58,9 +58,9 @@ pub enum Type {
     /// Inter 500, 13.5 px.
     #[allow(dead_code)]
     Medium,
-    /// Geist Mono 500, 11 px, upper case, +0.15 em.
+    /// Geist Mono 500, 12 px, upper case, +0.08 em.
     Hud,
-    /// Geist Mono 700, 11 px, upper case, +0.12 em.
+    /// Geist Mono 700, 12 px, upper case, +0.08 em.
     Label,
     /// Geist Mono 400, 13 px.
     Mono,
@@ -72,16 +72,15 @@ impl Type {
             Type::Display(s) => FontId::new(s as f32, FontFamily::Name("display".into())),
             Type::Body => FontId::new(14.0, FontFamily::Proportional),
             Type::Medium => FontId::new(13.5, FontFamily::Name("medium".into())),
-            Type::Hud => FontId::new(11.0, FontFamily::Name("hud".into())),
-            Type::Label => FontId::new(11.0, FontFamily::Name("label".into())),
+            Type::Hud => FontId::new(12.0, FontFamily::Name("hud".into())),
+            Type::Label => FontId::new(12.0, FontFamily::Name("label".into())),
             Type::Mono => FontId::new(13.0, FontFamily::Monospace),
         }
     }
     pub fn spacing(self) -> f32 {
         match self {
             Type::Display(s) => -0.02 * s as f32,
-            Type::Hud => 0.15 * 11.0,
-            Type::Label => 0.12 * 11.0,
+            Type::Hud | Type::Label => 0.08 * 12.0,
             _ => 0.0,
         }
     }
@@ -235,14 +234,77 @@ pub fn hrule(ui: &Ui, y: f32, x0: f32, x1: f32) {
     ui.painter().line_segment([Pos2::new(x0, y.round() + 0.5), Pos2::new(x1, y.round() + 0.5)], Stroke::new(1.0, tok::LINE));
 }
 
-/// "01 / FILE": index and slash faint, name muted.
-pub fn eyebrow(ui: &mut Ui, index: &str, name: &str) -> Response {
-    let mut j = job(&format!("{index} / "), Type::Hud, tok::FAINT);
-    append(&mut j, name, Type::Hud, tok::MUTED);
+/// The name of a section.
+pub fn eyebrow(ui: &mut Ui, name: &str) -> Response {
+    hud(ui, name, tok::ACCENT_INK)
+}
+
+/// A paragraph that wraps.
+pub fn text(ui: &mut Ui, text: &str, color: Color32) -> Response {
+    ui.add(egui::Label::new(egui::RichText::new(text).font(Type::Body.font()).color(color)).wrap())
+}
+
+/// A quiet button: only its text.
+pub fn text_button(ui: &mut Ui, text: &str) -> Response {
+    let size = text_size(ui, text, Type::Hud);
+    let (rect, resp) = ui.allocate_exact_size(size + Vec2::new(0.0, 12.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
+    let hot = resp.hovered() || resp.has_focus();
+    let r = text_at(ui, rect.left_center(), Align2::LEFT_CENTER, text, Type::Hud, if hot { tok::INK_STRONG } else { tok::MUTED });
+    if hot {
+        ui.painter().hline(r.x_range(), r.max.y + 1.0, Stroke::new(1.0, tok::MUTED));
+    }
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// A box that leads to the next step of the work: a title, a line of text and an arrow.
+pub fn next(ui: &mut Ui, title: &str, text: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
+    let hot = resp.hovered() || resp.has_focus();
+    let p = ui.painter();
+    p.rect_filled(rect, 0.0, tok::SUNKEN);
+    p.rect_stroke(rect, 0.0, Stroke::new(1.0, if hot { tok::ACCENT } else { tok::LINE }), StrokeKind::Inside);
+    p.rect_filled(Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())), 0.0, tok::ACCENT);
+    let c = Pos2::new(rect.max.x - 18.0, rect.center().y);
+    let s = Stroke::new(1.5, if hot { tok::INK_STRONG } else { tok::ACCENT_INK });
+    p.line_segment([c - Vec2::new(8.0, 0.0), c + Vec2::new(4.0, 0.0)], s);
+    p.line_segment([c + Vec2::new(4.0, 0.0), c + Vec2::new(-1.0, -5.0)], s);
+    p.line_segment([c + Vec2::new(4.0, 0.0), c + Vec2::new(-1.0, 5.0)], s);
+    let width = rect.width() - 60.0;
+    let title = truncated(ui, title, Type::Display(15), width);
+    text_at(ui, rect.min + Vec2::new(16.0, 10.0), Align2::LEFT_TOP, &title, Type::Display(15), tok::INK_STRONG);
+    let text = truncated(ui, text, Type::Body, width);
+    text_at(ui, rect.min + Vec2::new(16.0, 32.0), Align2::LEFT_TOP, &text, Type::Body, tok::MUTED);
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// A box to choose: a title and a text that wraps. `selected` has an accent border.
+pub fn card(ui: &mut Ui, size: Vec2, title: &str, text: &str, selected: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, title));
+    let hot = resp.hovered() || resp.has_focus();
+    ui.painter().rect_filled(rect, 0.0, tok::SUNKEN);
+    let line = match (selected, hot) {
+        (true, _) => Stroke::new(2.0, tok::ACCENT),
+        (_, true) => Stroke::new(1.0, tok::INK),
+        _ => Stroke::new(1.0, tok::LINE_STRONG),
+    };
+    ui.painter().rect_stroke(rect, 0.0, line, StrokeKind::Inside);
+    let inner = rect.shrink(16.0);
+    let head = text_at(ui, inner.min, Align2::LEFT_TOP, title, Type::Display(17), tok::INK_STRONG);
+    let mut j = job(text, Type::Body, tok::MUTED);
+    j.wrap.max_width = inner.width();
     let g = ui.painter().layout_job(j);
-    let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
-    ui.painter().galley(rect.min, g, tok::MUTED);
-    resp
+    ui.painter().galley(Pos2::new(inner.min.x, head.max.y + 8.0), g, tok::MUTED);
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// The steps of the work, like [`cells`] with a number before each name. Returns the clicked index.
+pub fn steps(ui: &mut Ui, names: &[&str], selected: Option<usize>) -> Option<usize> {
+    let numbered: Vec<String> = names.iter().enumerate().map(|(i, n)| format!("{} {n}", i + 1)).collect();
+    let refs: Vec<&str> = numbered.iter().map(String::as_str).collect();
+    cells(ui, &refs, selected, false)
 }
 
 /// A HUD label.
@@ -310,7 +372,7 @@ pub fn cells(ui: &mut Ui, options: &[&str], selected: Option<usize>, fill: bool)
             (Color32::TRANSPARENT, tok::MUTED)
         };
         ui.painter().rect_filled(r, 0.0, fill_c);
-        text_at(ui, Pos2::new(r.min.x + m::CELL_PAD, r.center().y), Align2::LEFT_CENTER, o, Type::Hud, fg);
+        text_at(ui, r.center(), Align2::CENTER_CENTER, o, Type::Hud, fg);
         if i > 0 {
             ui.painter().line_segment(
                 [Pos2::new(r.min.x.round() + 0.5, r.min.y), Pos2::new(r.min.x.round() + 0.5, r.max.y)],
@@ -383,7 +445,7 @@ pub fn slider(ui: &mut Ui, id_salt: &str, value: &mut f32, range: std::ops::Rang
 
 /// Label left (muted), value right (accent when it differs from the default).
 pub fn param_row(ui: &mut Ui, label: &str, value: &str, differs: bool) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 16.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
     text_at(ui, rect.left_center(), Align2::LEFT_CENTER, label, Type::Hud, tok::MUTED);
     text_at(ui, rect.right_center(), Align2::RIGHT_CENTER, value, Type::Mono, if differs { tok::ACCENT_INK } else { tok::INK });
 }
@@ -442,6 +504,9 @@ pub enum Icon {
     Minimize,
     Maximize,
     Close,
+    Settings,
+    Help,
+    Camera,
 }
 
 pub fn draw_icon(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
@@ -497,6 +562,22 @@ pub fn draw_icon(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::Maximize => {
             p.rect_stroke(Rect::from_center_size(c, Vec2::splat(10.0)), 0.0, Stroke::new(1.0, color), StrokeKind::Inside);
+        }
+        Icon::Settings => {
+            p.circle_stroke(c, 4.6, s);
+            p.circle_stroke(c, 1.6, s);
+            for k in 0..8 {
+                let d = Vec2::angled(k as f32 * std::f32::consts::FRAC_PI_4);
+                p.line_segment([c + d * 4.6, c + d * 7.4], Stroke::new(2.4, color));
+            }
+        }
+        Icon::Help => {
+            text_at(ui, c, Align2::CENTER_CENTER, "?", Type::Display(16), color);
+        }
+        Icon::Camera => {
+            p.rect_stroke(Rect::from_center_size(c + Vec2::new(0.0, 1.0), Vec2::new(15.0, 10.0)), 0.0, s, StrokeKind::Inside);
+            p.circle_stroke(c + Vec2::new(0.0, 1.0), 2.6, s);
+            p.line_segment([c + Vec2::new(-3.0, -5.5), c + Vec2::new(3.0, -5.5)], s);
         }
         Icon::Close => {
             p.line_segment([c + Vec2::new(-5.0, -5.0), c + Vec2::new(5.0, 5.0)], Stroke::new(1.0, color));

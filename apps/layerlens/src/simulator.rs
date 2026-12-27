@@ -125,7 +125,7 @@ pub fn panel(ui: &mut Ui, rect: Rect, sim: &mut Sim, edit: &mut Option<Edit>, ca
             ui.set_width(m::LEFT_W - 2.0 * m::MARGIN);
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
             ui.add_space(18.0);
-            theme::eyebrow(ui, "01", "SIMULATION");
+            theme::eyebrow(ui, "SIMULATION");
             ui.add_space(12.0);
             done |= head(ui, sim, calibrating);
             for (title, group) in GROUPS {
