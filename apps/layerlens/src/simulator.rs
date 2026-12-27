@@ -1,13 +1,30 @@
-//! The SIMULATION page: the left panel with every setting of the simulation config.
+//! The MY PRINTER page: the left panel with the state of the calibration and the settings of the simulation config,
+//! few of them in the simple mode and all in the advanced one.
 
-use egui::{Align2, Pos2, Rect, Response, Sense, Ui, Vec2};
+use egui::{Align2, CursorIcon, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
 use layerlens_simulate::config::{Kinematics, Method, ShaperType, SimConfig};
 use layerlens_simulate::params::Parameter;
 
+use crate::calibrate::Wizard;
+use crate::prefs::{self, Prefs};
 use crate::sim::Sim;
 use crate::theme::{self, Type, m, tok};
 
 const BOX_W: f32 = 84.0;
+/// The height of a row in the list of the calibration's steps.
+const STEP_H: f32 = 30.0;
+/// The groups that are unfolded at first.
+const OPEN_AT_FIRST: [&str; 2] = ["METHOD", "EFFECTS"];
+
+/// The effects the simple mode offers, by their names in plain words.
+const FLAWS: [(&str, &str); 6] = [
+    ("STRINGS", "effects.stringing"),
+    ("SEAMS", "effects.seams"),
+    ("LAYER LINES", "effects.layer_lines"),
+    ("OVERHANGS (SAGGING)", "effects.sagging"),
+    ("CORNERS AND FLOW", "effects.flow"),
+    ("RIPPLES (GHOSTING)", "effects.ghosting"),
+];
 
 /// A setting's path in the config and a few words about it; none where the title says it all.
 type Row = (&'static str, &'static str);
@@ -114,8 +131,21 @@ pub struct Edit {
     text: String,
 }
 
+/// What the panel shows and changes.
+pub struct Panel<'a> {
+    pub sim: &'a mut Sim,
+    pub edit: &'a mut Option<Edit>,
+    /// The calibration is on the screen.
+    pub calibrating: &'a mut bool,
+    pub wizard: &'a mut Wizard,
+    pub prefs: &'a mut Prefs,
+    /// Every setting instead of the usual ones.
+    pub advanced: bool,
+}
+
 /// Draws the panel. True when a change is complete (not in the middle of a drag) and the print must follow.
-pub fn panel(ui: &mut Ui, rect: Rect, sim: &mut Sim, edit: &mut Option<Edit>, calibrating: &mut bool) -> bool {
+pub fn panel(ui: &mut Ui, rect: Rect, mut p: Panel) -> bool {
+    p.wizard.restore(p.prefs);
     ui.painter().rect_filled(rect, 0.0, tok::BG);
     let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("simulator").max_rect(rect));
     ui.set_clip_rect(rect.intersect(ui.clip_rect()));
@@ -125,45 +155,287 @@ pub fn panel(ui: &mut Ui, rect: Rect, sim: &mut Sim, edit: &mut Option<Edit>, ca
             ui.set_width(m::LEFT_W - 2.0 * m::MARGIN);
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
             ui.add_space(18.0);
-            theme::eyebrow(ui, "SIMULATION");
+            theme::eyebrow(ui, "MY PRINTER");
             ui.add_space(12.0);
-            done |= head(ui, sim, calibrating);
-            for (title, group) in GROUPS {
-                done |= rows(ui, title, group, sim, edit);
+            if *p.calibrating {
+                step_list(ui, p.wizard, p.calibrating);
+            } else {
+                done = settings(ui, &mut p);
             }
             ui.add_space(24.0);
         });
     });
+    p.wizard.keep(p.prefs);
     done
 }
 
-/// The switch, the config file, what is wrong with it and the way into the calibration.
-fn head(ui: &mut Ui, sim: &mut Sim, calibrating: &mut bool) -> bool {
+/// Everything but the list of the calibration's steps.
+fn settings(ui: &mut Ui, p: &mut Panel) -> bool {
+    status(ui, p.wizard, p.prefs, p.calibrating);
+    let mut done = undo(ui, p);
+    ui.add_space(12.0);
+    done |= head(ui, p.sim, p.advanced);
+    if p.advanced {
+        for (title, group) in GROUPS {
+            done |= fold(ui, title, group, p.sim, p.edit);
+        }
+    } else {
+        done |= simple(ui, p);
+    }
+    done
+}
+
+/// The offer to take back a calibration or a reset.
+fn undo(ui: &mut Ui, p: &mut Panel) -> bool {
+    // While the pointer is down the button stays, so that it does not move what is being dragged.
+    let name = match ui.input(|i| i.pointer.any_down()) {
+        true => p.wizard.undo_offered(),
+        false => p.wizard.undo_name(&p.sim.config),
+    };
+    let Some(name) = name else {
+        ui.skip_ahead_auto_ids(1); // the widgets below keep their ids, and with them a focus
+        return false;
+    };
+    ui.add_space(8.0);
+    let clicked = theme::button(ui, name, false, true, ui.available_width()).clicked();
+    if clicked {
+        p.wizard.undo(&mut p.sim.config, p.prefs);
+    }
+    clicked
+}
+
+/// Where the calibration stands, and the way into it.
+fn status(ui: &mut Ui, wizard: &mut Wizard, prefs: &Prefs, calibrating: &mut bool) {
+    let compared = wizard.parts().filter(|(_, level)| level.is_some()).count();
+    let (title, color, note, action) = if wizard.started() {
+        let title = format!("Calibration started: {compared} of {} parts compared", wizard.parts().count());
+        (title, tok::ACCENT_INK, "Go on when the test print is done.", "GO ON")
+    } else if let Some(then) = prefs.calibrated {
+        let title = format!("Calibrated {}", prefs::ago(then, prefs::now()));
+        (title, tok::GOOD, "Do it again for another filament or after repairs.", "CALIBRATE AGAIN")
+    } else {
+        let note = "The simulation guesses how your printer prints until you compare a test print with pictures.";
+        ("Not calibrated yet".to_owned(), tok::WARN, note, "CALIBRATE")
+    };
+    egui::Frame::NONE.fill(tok::SUNKEN).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 8.0;
+        ui.add(egui::Label::new(egui::RichText::new(title).font(Type::Medium.font()).color(color)).wrap());
+        theme::text(ui, note, tok::MUTED);
+        let resp = theme::button(ui, action, true, true, ui.available_width());
+        if resp.on_hover_text("Match the simulation to a real test print, step by step").clicked() {
+            *calibrating = true;
+        }
+    });
+}
+
+/// The switch and what is wrong with the config file; with the file's name in the advanced mode.
+fn head(ui: &mut Ui, sim: &mut Sim, advanced: bool) -> bool {
     let mut on = sim.is_on();
     let changed = theme::toggle(ui, "SIMULATION", &mut on).on_hover_text("Show the print as the simulation lays it down.").changed();
     if changed {
         sim.switch(on);
     }
-    if let Some(file) = &sim.file {
+    if advanced && let Some(file) = &sim.file {
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         theme::readout(ui, "CONFIG", &name, tok::INK).on_hover_text(format!("Changes are saved to {}", file.display()));
     }
     if let Some(problem) = &sim.problem {
-        ui.add(egui::Label::new(egui::RichText::new(problem).font(Type::Body.font()).color(tok::WARN)).wrap());
+        theme::text(ui, problem, tok::WARN);
     }
-    let label = if *calibrating { "CLOSE CALIBRATION" } else { "CALIBRATE" };
-    let resp = theme::button(ui, label, !*calibrating, true, ui.available_width());
-    if resp.clicked() {
-        *calibrating = !*calibrating;
-    }
-    resp.on_hover_text("Match the simulation to a real test print, step by step");
     changed
 }
 
-fn rows(ui: &mut Ui, title: &str, rows: &[Row], sim: &mut Sim, edit: &mut Option<Edit>) -> bool {
+/// The pages of the calibration: click one to go there.
+fn step_list(ui: &mut Ui, wizard: &mut Wizard, calibrating: &mut bool) {
+    let ready = ("Get ready", None, wizard.started());
+    let parts: Vec<_> = wizard.parts().map(|(name, level)| (name, level, level.is_some())).collect();
+    let rows = std::iter::once(ready).chain(parts).chain(std::iter::once(("Finish", None, false)));
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let mut go = None;
+    for (page, (name, level, judged)) in rows.enumerate() {
+        if step_row(ui, name, level, judged, page == wizard.page()).clicked() {
+            go = Some(page);
+        }
+    }
+    if let Some(page) = go {
+        wizard.go_to(page);
+    }
+    ui.add_space(16.0);
+    ui.spacing_mut().item_spacing.y = 8.0;
+    if theme::button(ui, "START OVER", false, true, ui.available_width()).on_hover_text("Forget what was compared").clicked() {
+        wizard.start_over();
+    }
+    if theme::button(ui, "CLOSE", false, true, ui.available_width()).on_hover_text("Go on later; nothing is lost").clicked() {
+        *calibrating = false;
+    }
+}
+
+fn step_row(ui: &mut Ui, name: &str, level: Option<&str>, judged: bool, here: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), STEP_H), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, here, name));
+    if here || resp.hovered() {
+        ui.painter().rect_filled(rect, 0.0, tok::SUNKEN);
+    }
+    let square = Rect::from_center_size(Pos2::new(rect.min.x + 13.0, rect.center().y), Vec2::splat(10.0));
+    if judged {
+        ui.painter().rect_filled(square, 0.0, tok::ACCENT);
+    } else {
+        ui.painter().rect_stroke(square, 0.0, Stroke::new(1.0, tok::LINE_STRONG), StrokeKind::Inside);
+    }
+    let color = if here { tok::INK_STRONG } else { tok::INK };
+    theme::text_at(ui, Pos2::new(rect.min.x + 28.0, rect.center().y), Align2::LEFT_CENTER, name, Type::Hud, color);
+    let level = level.unwrap_or_default();
+    theme::text_at(ui, Pos2::new(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, level, Type::Hud, tok::MUTED);
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// The name of a few settings that belong together.
+fn section(ui: &mut Ui, title: &str) {
     ui.add_space(14.0);
     theme::hud(ui, title, tok::ACCENT_INK);
     ui.add_space(4.0);
+}
+
+/// The few settings of the simple mode.
+fn simple(ui: &mut Ui, p: &mut Panel) -> bool {
+    let config = &mut p.sim.config;
+    section(ui, "PRINTER TYPE");
+    let mut done = printer_type(ui, &mut config.printer.kinematics);
+    section(ui, "METHOD");
+    done |= method(ui, config, ["ACCURATE", "QUICK"]);
+    section(ui, "HOW STRONG ARE THE FLAWS");
+    for (name, path) in FLAWS {
+        done |= flaw(ui, name, path, config);
+    }
+    ui.add_space(14.0);
+    let defaults = SimConfig { enabled: config.enabled, ..SimConfig::default() };
+    if theme::button(ui, "RESET TO THE DEFAULTS", false, *config != defaults, ui.available_width()).clicked() {
+        let before = std::mem::replace(config, defaults);
+        p.wizard.offer_undo("UNDO THE RESET", before, config, p.prefs.calibrated);
+        p.prefs.calibrated = None;
+        done = true;
+    }
+    done
+}
+
+/// The kind of printer, in plain words. True when it was changed.
+pub fn printer_type(ui: &mut Ui, kinematics: &mut Option<Kinematics>) -> bool {
+    const BED: &str = "The bed carries the print back and forth: Bambu A1, Prusa MK, Ender 3";
+    const HEAD: &str = "The bed only goes down: Bambu P1 and X1, Prusa Core One, Voron";
+    let names = ["NOT SURE", "BED MOVES", "HEAD MOVES"];
+    let kinds = [None, Some(Kinematics::Bedslinger), Some(Kinematics::Corexy)];
+    let tips = ["Guessed from the print file", BED, HEAD];
+    let selected = kinds.iter().position(|k| k == kinematics);
+    let row = ui.scope(|ui| (theme::cells(ui, &names, selected, true), ui.min_rect()));
+    let (clicked, rect) = row.inner;
+    // The hover texts lie over the cells, which share the spare width evenly.
+    let widths = names.map(|n| theme::text_size(ui, n, Type::Hud).x + 2.0 * m::CELL_PAD);
+    let extra = (rect.width() - widths.iter().sum::<f32>()) / names.len() as f32;
+    let mut x = rect.min.x;
+    for (i, width) in widths.iter().enumerate() {
+        let cell = Rect::from_min_size(Pos2::new(x, rect.min.y), Vec2::new(width + extra, rect.height()));
+        ui.interact(cell, row.response.id.with(i), Sense::hover()).on_hover_text(tips[i]);
+        x = cell.max.x;
+    }
+    let Some(kind) = clicked.map(|i| kinds[i]).filter(|k| k != kinematics) else { return false };
+    *kinematics = kind;
+    true
+}
+
+/// The two ways to simulate, under the given names.
+fn method(ui: &mut Ui, config: &mut SimConfig, names: [&str; 2]) -> bool {
+    let all = [Method::Process, Method::Fast];
+    let clicked = theme::cells(ui, &names, all.iter().position(|m| *m == config.method), true).map(|i| all[i]);
+    let changed = clicked.is_some_and(|m| m != config.method);
+    config.method = clicked.unwrap_or(config.method);
+    changed
+}
+
+/// How strong an effect is, in words.
+fn strength(value: f32) -> String {
+    match value {
+        0.0 => "NONE".into(),
+        1.0 => "NORMAL".into(),
+        3.0 => "STRONG".into(),
+        v => format!("{v:.1} \u{d7}"),
+    }
+}
+
+/// One effect as a slider without a number box.
+fn flaw(ui: &mut Ui, name: &str, path: &'static str, config: &mut SimConfig) -> bool {
+    let Some(p) = SimConfig::parameters().iter().find(|p| p.path == path) else { return false };
+    let mut value = config.get(path).unwrap_or(p.default);
+    ui.add_space(4.0);
+    theme::param_row(ui, name, &strength(value), value != p.default);
+    let resp = theme::slider(ui, path, &mut value, p.min..=p.max, p.default, 0.1).on_hover_text(p.help);
+    if resp.changed() {
+        config.set(path, tidy(value, p));
+    }
+    slider_done(&resp)
+}
+
+/// A group of the advanced mode: its title folds it, RESET brings back its defaults.
+fn fold(ui: &mut Ui, title: &str, group: &[Row], sim: &mut Sim, edit: &mut Option<Edit>) -> bool {
+    let id = egui::Id::unique(("fold", title));
+    let mut open = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| OPEN_AT_FIRST.contains(&title));
+    ui.add_space(10.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, title));
+    theme::text_at(ui, rect.left_center(), Align2::LEFT_CENTER, title, Type::Hud, tok::ACCENT_INK);
+    let sign = if open { "\u{2212}" } else { "+" };
+    let color = if resp.hovered() { tok::INK_STRONG } else { tok::MUTED };
+    theme::text_at(ui, rect.right_center(), Align2::RIGHT_CENTER, sign, Type::Mono, color);
+    if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        open = !open;
+        ui.data_mut(|d| d.insert_temp(id, open));
+    }
+    let mut done = false;
+    let defaults = SimConfig::default();
+    // Made even without the button: the ids of the rows below must not change while one of them is dragged.
+    let place = Rect::from_min_max(rect.min, Pos2::new(rect.max.x - 24.0, rect.max.y));
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("reset", title)).max_rect(place).layout(layout));
+    let changed = group.iter().any(|(path, _)| differs(&sim.config, &defaults, path));
+    if changed && theme::text_button(&mut child, "RESET").clicked() {
+        group.iter().for_each(|(path, _)| reset(&mut sim.config, &defaults, path));
+        *edit = None;
+        done = true;
+    }
+    if open {
+        done |= rows(ui, group, sim, edit);
+    }
+    done
+}
+
+/// Whether a setting differs from its default.
+fn differs(config: &SimConfig, defaults: &SimConfig, path: &str) -> bool {
+    match path {
+        "seed" => config.seed != defaults.seed,
+        "method" => config.method != defaults.method,
+        "printer.input_shaper.type" => config.printer.input_shaper.kind != defaults.printer.input_shaper.kind,
+        "printer.kinematics" => config.printer.kinematics != defaults.printer.kinematics,
+        _ => config.get(path) != defaults.get(path),
+    }
+}
+
+/// Brings one setting back to its default.
+fn reset(config: &mut SimConfig, defaults: &SimConfig, path: &str) {
+    match path {
+        "seed" => config.seed = defaults.seed,
+        "method" => config.method = defaults.method,
+        "printer.input_shaper.type" => config.printer.input_shaper.kind = defaults.printer.input_shaper.kind,
+        "printer.kinematics" => config.printer.kinematics = defaults.printer.kinematics,
+        _ => match defaults.get(path) {
+            Some(value) => {
+                config.set(path, value);
+            }
+            None => unset(config, path),
+        },
+    }
+}
+
+fn rows(ui: &mut Ui, rows: &[Row], sim: &mut Sim, edit: &mut Option<Edit>) -> bool {
     let mut done = false;
     for &(path, note) in rows {
         done |= ui
@@ -283,13 +555,7 @@ fn choice(ui: &mut Ui, path: &str, note: &str, config: &mut SimConfig) -> bool {
     let Some(c) = SimConfig::choices().iter().find(|c| c.path == path) else { return false };
     heading(ui, c.label, note, c.help, 0.0);
     let changed = match path {
-        "method" => {
-            let all = [Method::Process, Method::Fast];
-            let clicked = theme::cells(ui, &["PROCESS", "FAST"], all.iter().position(|m| *m == config.method), true).map(|i| all[i]);
-            let changed = clicked.is_some_and(|m| m != config.method);
-            config.method = clicked.unwrap_or(config.method);
-            changed
-        }
+        "method" => method(ui, config, ["PROCESS", "FAST"]),
         "printer.input_shaper.type" => {
             let kinds = [ShaperType::None, ShaperType::Zv, ShaperType::Mzv];
             let kind = &mut config.printer.input_shaper.kind;
@@ -351,35 +617,96 @@ mod tests {
         assert_eq!(c.seed, 16_777_217);
     }
 
+    /// What the panel works on.
+    #[derive(Default)]
+    struct State {
+        sim: Sim,
+        edit: Option<Edit>,
+        calibrating: bool,
+        wizard: Wizard,
+        prefs: Prefs,
+        advanced: bool,
+    }
+
     /// Runs one frame of the panel with `events`.
-    fn frame(ctx: &egui::Context, sim: &mut Sim, edit: &mut Option<Edit>, calibrating: &mut bool, events: Vec<egui::Event>) -> bool {
+    fn frame(ctx: &egui::Context, state: &mut State, events: Vec<egui::Event>) -> bool {
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(m::LEFT_W, 3000.0));
         let mut done = false;
         let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
-        ctx.run_ui(input, |ui| done |= panel(ui, rect, sim, edit, calibrating)).drop_without_applying_deltas();
+        ctx.run_ui(input, |ui| {
+            let State { sim, edit, calibrating, wizard, prefs, advanced } = state;
+            done |= panel(ui, rect, Panel { sim, edit, calibrating, wizard, prefs, advanced: *advanced });
+        })
+        .drop_without_applying_deltas();
         done
+    }
+
+    fn button(pos: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
     }
 
     #[test]
     fn a_drag_changes_the_config_at_once_but_is_complete_only_at_its_end() {
-        let ctx = egui::Context::default();
-        theme::install(&ctx);
-        let (mut sim, mut edit, mut calibrating) = (Sim::default(), None, false);
-        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        // Finds the first slider (ghosting) by dragging further and further down.
-        for y in (60..320).step_by(6) {
+        for advanced in [true, false] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut state = State { advanced, ..Default::default() };
+            drag_the_first_slider(&ctx, &mut state);
+        }
+    }
+
+    /// Finds the first slider (ghosting, or the strings of the simple mode) by dragging further and further down.
+    fn drag_the_first_slider(ctx: &egui::Context, state: &mut State) {
+        for y in (60..600).step_by(6) {
             let (a, b) = (Pos2::new(60.0, y as f32), Pos2::new(250.0, y as f32));
-            frame(&ctx, &mut sim, &mut edit, &mut calibrating, vec![egui::Event::PointerMoved(a)]);
-            frame(&ctx, &mut sim, &mut edit, &mut calibrating, vec![button(a, true)]);
-            let during = frame(&ctx, &mut sim, &mut edit, &mut calibrating, vec![egui::Event::PointerMoved(b)]);
-            let moved = sim.config.effects.ghosting;
-            let end = frame(&ctx, &mut sim, &mut edit, &mut calibrating, vec![button(b, false)]);
+            frame(ctx, state, vec![egui::Event::PointerMoved(a)]);
+            frame(ctx, state, vec![button(a, true)]);
+            let during = frame(ctx, state, vec![egui::Event::PointerMoved(b)]);
+            let effects = &state.sim.config.effects;
+            let moved = if state.advanced { effects.ghosting } else { effects.stringing };
+            let end = frame(ctx, state, vec![button(b, false)]);
             if moved != 1.0 {
                 assert!(moved > 2.0, "{moved}");
-                assert!(!during && end);
+                assert!(!during && end, "advanced {} y {y} during {during} end {end}", state.advanced);
                 return;
             }
         }
         panic!("no slider found");
+    }
+
+    #[test]
+    fn a_click_on_a_printer_type_chooses_it() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 100.0));
+        let pos = Pos2::new(150.0, m::CONTROL_H * 0.5);
+        let mut kind = None;
+        for events in [vec![egui::Event::PointerMoved(pos)], vec![button(pos, true)], vec![button(pos, false)]] {
+            let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                printer_type(ui, &mut kind);
+            })
+            .drop_without_applying_deltas();
+        }
+        assert_eq!(kind, Some(Kinematics::Bedslinger));
+    }
+
+    #[test]
+    fn a_reset_brings_every_setting_back() {
+        let defaults = SimConfig::default();
+        let mut config = defaults.clone();
+        for p in SimConfig::parameters() {
+            config.set(p.path, if p.default == p.max { p.min } else { p.max });
+        }
+        config.method = Method::Fast;
+        config.printer.kinematics = Some(Kinematics::Corexy);
+        config.printer.input_shaper.kind = ShaperType::None;
+        for (path, _) in GROUPS.iter().flat_map(|g| g.1) {
+            reset(&mut config, &defaults, path);
+            assert!(!differs(&config, &defaults, path), "{path}");
+        }
+        config.enabled = defaults.enabled;
+        config.version = defaults.version;
+        assert!(config == defaults);
     }
 }

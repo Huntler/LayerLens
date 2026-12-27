@@ -152,6 +152,8 @@ pub struct App {
     pub calibrating: bool,
     /// The steps of the CALIBRATE wizard.
     pub wizard: Wizard,
+    /// What the app remembers of the user and of the printer.
+    pub prefs: crate::prefs::Prefs,
     custom_r: f32,
     /// The print's rotation about the vertical axis in degrees (−180…180), counter-clockwise seen from above.
     pub rotation_z: f32,
@@ -322,6 +324,7 @@ impl App {
             sim_edit: None,
             calibrating: false,
             wizard: Wizard::default(),
+            prefs: Default::default(),
             custom_r: 0.2,
             rotation_z: 0.0,
             filaments: Vec::new(),
@@ -1525,8 +1528,10 @@ impl App {
             egui::Key::Num8,
             egui::Key::Num9,
         ];
+        // The calibration picks its pictures with the number keys.
+        let judging = self.page == Page::Simulation && self.calibrating;
         for (k, def) in keys.into_iter().zip(self.catalog.all().to_vec()) {
-            if pressed(k) {
+            if !judging && pressed(k) {
                 self.set_scene(def);
             }
         }
@@ -2339,9 +2344,11 @@ impl App {
                 self.show_assembly(i == 1);
             }
         }
-        if self.page == Page::Simulation && self.calibrating {
+        // Without a print there is nothing to show but the way into the calibration.
+        let no_print = self.doc.is_none() && self.load.is_none() && !self.assembly.shown;
+        if self.page == Page::Simulation && (self.calibrating || no_print) {
             let rect = Rect::from_min_max(Pos2::new(full.min.x, row.max.y + 12.0), full.max);
-            if calibrate::show(ui, rect, &mut self.wizard, &mut self.sim.config) {
+            if calibrate::show(ui, rect, &mut self.wizard, &mut self.calibrating, &mut self.sim.config, &mut self.prefs) {
                 self.sim.switch(true);
                 self.sim_changed(true);
                 self.calibrating = false;
@@ -2472,7 +2479,16 @@ impl App {
 
     fn left_simulation(&mut self, ui: &mut Ui) {
         let was_on = self.sim.is_on();
-        if simulator::panel(ui, ui.max_rect(), &mut self.sim, &mut self.sim_edit, &mut self.calibrating) {
+        let advanced = self.prefs.advanced;
+        let panel = simulator::Panel {
+            sim: &mut self.sim,
+            edit: &mut self.sim_edit,
+            calibrating: &mut self.calibrating,
+            wizard: &mut self.wizard,
+            prefs: &mut self.prefs,
+            advanced,
+        };
+        if simulator::panel(ui, ui.max_rect(), panel) {
             self.sim_changed(was_on);
         }
     }
