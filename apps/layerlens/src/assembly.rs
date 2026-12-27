@@ -274,7 +274,7 @@ pub mod tests {
         let source = Arc::new(project());
         let plan = Arc::new(gcode::assembly_3mf(&source).expect("reads").expect("an assembly"));
         let filaments = vec![Filament::from_color("White", [240; 3])];
-        let sim = Some(SimConfig::default());
+        let sim = Some(SimConfig { method: layerlens_simulate::config::Method::Process, ..Default::default() });
         let req = Request { device, queue, source, plan, filament_diameter: None, sim, filaments, setting: Setting::studio() };
         let (mut shown, last) = (0, Mutex::new(0.0f32));
         let forward = |_: &str, f: f32| {
