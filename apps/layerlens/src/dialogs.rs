@@ -185,11 +185,6 @@ mod tests {
         false
     }
 
-    /// A dialog as the app would ask for one.
-    fn ask(purpose: Purpose) -> Ask {
-        Ask { purpose, kind: Kind::Open, filters: vec![("G-code", &["gcode", "3mf"])], name: None }
-    }
-
     #[test]
     fn an_answer_comes_once_and_with_its_purpose() {
         let mut dialogs = Dialogs::default();
