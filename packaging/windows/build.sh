@@ -14,7 +14,7 @@ dir=$STAGE/windows/$name
 rm -rf "${STAGE:?}/windows"
 mkdir -p "$dir"
 cp "$TARGET_DIR/$triple/dist/layerlens.exe" "$TARGET_DIR/$triple/dist/layerlens-gui.exe" "$dir/"
-licenses "$dir/licenses"
+licenses "$dir/licenses" "$triple"
 "$ROOT/packaging/windows/png2ico.sh" "$ICONS/icon-256.png" "$dir/layerlens.ico"
 
 rm -f "${DIST:?}/$name.zip"

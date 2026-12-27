@@ -18,7 +18,7 @@ app=$STAGE/macos/dmg/LayerLens.app
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create "${slices[@]}" -output "$app/Contents/MacOS/layerlens"
 render_template "$ROOT/packaging/macos/Info.plist" "$app/Contents/Info.plist"
-licenses "$app/Contents/Resources/licenses"
+licenses "$app/Contents/Resources/licenses" aarch64-apple-darwin x86_64-apple-darwin
 
 iconset=$STAGE/macos/layerlens.iconset
 mkdir -p "$iconset"
@@ -32,7 +32,7 @@ plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict --verbose=2 "$app"
 
-licenses "$STAGE/macos/dmg/Licenses"
+licenses "$STAGE/macos/dmg/Licenses" aarch64-apple-darwin x86_64-apple-darwin
 ln -s /Applications "$STAGE/macos/dmg/Applications"
 hdiutil create -volname LayerLens -srcfolder "$STAGE/macos/dmg" -ov -format UDZO \
     "$DIST/LayerLens-$VERSION-macos-universal.dmg"

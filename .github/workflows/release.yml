@@ -1,10 +1,12 @@
 name: Release
 
 # A pushed v* tag builds the packages and publishes them as a GitHub Release. Started by hand on a tag it does
-# the same; on a branch it only builds, and the packages are kept as workflow artifacts.
+# the same; on a branch it only builds, and the packages are kept as workflow artifacts. A push to a `release/…` branch
+# does that too: a rehearsal before the tag.
 on:
   push:
     tags: ["v*"]
+    branches: ["release/**"]
   workflow_dispatch:
 
 permissions:

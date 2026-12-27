@@ -30,4 +30,5 @@ First release candidate. Built with [layerlens-engine](https://github.com/Huntle
 - Rendering and simulation need a GPU with Vulkan, Metal or DirectX 12.
 - On Linux, the file dialogs (and in some setups start-up) need an XDG desktop portal or `zenity`.
 - macOS: quitting with Cmd+Q does not ask about unsaved changes to the filament library (closing the window does).
-- `.bgcode` is not read. Only Bambu Studio projects were tried with real slicer output.
+- `.bgcode` is not read. Files from Bambu Studio, PrusaSlicer, OrcaSlicer and CuraEngine were tried; the Cura application itself
+  and SuperSlicer were not. The optimizer works with Bambu Studio projects only.

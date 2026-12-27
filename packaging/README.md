@@ -2,7 +2,8 @@
 
 Every script builds with the `dist` profile into `target/packages` (or `$DIST_DIR`). Check out `layerlens-engine`
 next to this repository, at the tag in `ENGINE_REV`. The icons come from `assets/icon` (or `$ICON_DIR`). Licence
-texts, notices and font licences of both repositories are put into every package.
+texts, notices and font licences of both repositories are put into every package, and those of the Rust crates in the binary
+(`third_party.py`, needs Python 3).
 
 | System | Command | Result | Needs |
 |---|---|---|---|
@@ -21,7 +22,7 @@ For macOS first run `rustup target add aarch64-apple-darwin x86_64-apple-darwin`
 3. The `Release` workflow builds the three packages and `SHA256SUMS` and publishes them as a GitHub Release, as a
    pre-release if the tag contains `-`. The notes are the version's section of `CHANGELOG.md`.
 
-Started by hand on a branch, the workflow only builds; the packages are kept as workflow artifacts.
+Started by hand on a branch, or by a push to a `release/…` branch, the workflow only builds; the packages are kept as workflow artifacts.
 
 ## Installing on Linux
 

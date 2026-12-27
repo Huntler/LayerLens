@@ -33,7 +33,7 @@ mkdir -p "$usr/share/metainfo"
 render_template "$here/layerlens.appdata.xml" "$usr/share/metainfo/layerlens.appdata.xml"
 install -Dm644 "$ICONS/icon-256.png" "$usr/share/icons/hicolor/256x256/apps/layerlens.png"
 install -Dm644 "$ICONS/icon.svg" "$usr/share/icons/hicolor/scalable/apps/layerlens.svg"
-licenses "$usr/share/doc/layerlens"
+licenses "$usr/share/doc/layerlens" "$triple"
 
 # .tar.gz
 name=layerlens-$VERSION-linux-x86_64

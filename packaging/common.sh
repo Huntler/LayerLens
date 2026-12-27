@@ -30,13 +30,16 @@ build() {
     (cd "$ROOT" && cargo build --profile dist --locked -p layerlens --target "$target" --target-dir "$TARGET_DIR" "${args[@]}")
 }
 
-# licenses DIR: licence texts, notices and font licences of both repositories.
+# licenses DIR TRIPLE...: licence texts, notices and font licences of both repositories, and those of the crates in the binary.
 licenses() {
     mkdir -p "$1/layerlens/fonts" "$1/layerlens-engine/fonts"
     cp "$ROOT"/LICENSE* "$ROOT"/NOTICE* "$1/layerlens/"
     cp "$ENGINE"/LICENSE* "$ENGINE"/NOTICE* "$1/layerlens-engine/"
     cp "$ROOT"/assets/fonts/licenses/* "$1/layerlens/fonts/"
     cp "$ENGINE"/crates/render/assets/*OFL* "$1/layerlens-engine/fonts/"
+    local python=python3
+    command -v python3 >/dev/null || python=python
+    "$python" "$ROOT/packaging/third_party.py" "$ROOT/Cargo.toml" "${@:2}" > "$1/THIRD-PARTY.txt"
 }
 
 # render_template IN OUT: fills in @VERSION@, @BASE_VERSION@ and @DATE@.
