@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-layerlens-scene">
+    <comment>LayerLens scene</comment>
+    <glob pattern="*.lens"/>
+    <icon name="layerlens"/>
+  </mime-type>
+  <!-- Already known to most desktops; repeated for those that lack it. -->
+  <mime-type type="text/x.gcode">
+    <comment>G-code toolpaths</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.gcode"/>
+  </mime-type>
+  <!-- Older systems do not know 3MF at all. This only names the files; it chooses no program. -->
+  <mime-type type="model/3mf">
+    <comment>3MF file</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.3mf"/>
+  </mime-type>
+  <!-- .gcode.3mf stays a 3MF file (model/3mf), so it gets no type of its own: that would take the default
+       away from the slicer. -->
+</mime-info>

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=LayerLens
+GenericName=G-code viewer
+Comment=Photo-realistic renders and simulation of sliced 3D prints
+Exec=layerlens %f
+Icon=layerlens
+Terminal=false
+Categories=Graphics;3DGraphics;Viewer;
+Keywords=gcode;3mf;3d printing;slicer;render;
+MimeType=application/x-layerlens-scene;text/x.gcode;model/3mf;application/vnd.ms-3mfdocument;
+StartupWMClass=layerlens

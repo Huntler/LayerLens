@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.huntler.layerlens</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>LayerLens</name>
+  <summary>Photo-realistic renders of sliced 3D prints</summary>
+  <developer_name>Huntler</developer_name>
+  <description>
+    <p>LayerLens reads G-code, simulates how the printer lays down the plastic and renders the print on the GPU,
+      with layer lines, seams, colour layering and filament translucency.</p>
+  </description>
+  <launchable type="desktop-id">layerlens.desktop</launchable>
+  <url type="homepage">https://github.com/Huntler/LayerLens</url>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>layerlens</binary>
+  </provides>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>
