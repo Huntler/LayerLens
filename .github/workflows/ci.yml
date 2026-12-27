@@ -50,7 +50,8 @@ jobs:
           path: LayerLens
           persist-credentials: false
       - uses: ./LayerLens/.github/actions/engine
-      - uses: dtolnay/rust-toolchain@stable
+      # A fixed version: new lints of a newer compiler must not fail the build. Raise it on purpose.
+      - uses: dtolnay/rust-toolchain@1.95.0
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2

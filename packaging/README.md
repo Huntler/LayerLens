@@ -30,7 +30,8 @@ Started by hand on a branch, the workflow only builds; the packages are kept as 
 - `.tar.gz`: unpack it and run `./install.sh`, which installs to `~/.local` with menu entry and file types.
 
 Both need a Vulkan driver. The file dialogs use an XDG desktop portal (`xdg-desktop-portal` with the backend of your
-desktop) or, without one, `zenity`; install one of them if no dialog opens or LayerLens does not start properly.
+desktop) or, without one, `zenity`; the dialog that explains a failed start needs `zenity`. Install one of them if no
+dialog opens.
 
 ## File types
 
