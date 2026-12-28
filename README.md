@@ -101,8 +101,8 @@ image size and look. Pictures can have any size. The settings stay for the next 
 ## My printer
 
 The simulation shows the print as the printer would make it, flaws included. The print grows in the view while it is simulated. The settings
-offer three ways: ACCURATE calculates how the melt flows and takes minutes for a small print and hours for a large one, BALANCED takes
-up to a few minutes, QUICK seconds. [How it works](https://github.com/Huntler/layerlens-engine#how-the-simulation-works).
+offer three ways: ACCURATE calculates how the melt flows and takes seconds for a small print and minutes for a large one, BALANCED takes
+less than half as long, QUICK seconds. [How it works](https://github.com/Huntler/layerlens-engine#how-the-simulation-works).
 
 Calibrate it for your own printer: print a test part, compare it step by step with sample pictures, and apply the result. You can stop
 and go on later. In advanced mode every effect has a slider too.

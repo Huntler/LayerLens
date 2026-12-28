@@ -90,7 +90,7 @@ const GROUPS: &[(&str, &[Row])] = &[
             ("walls.nozzle_push_n_mm", "More: lumps grow sooner"),
             ("walls.tears_at", "Low: small lumps, high: large"),
             ("walls.end_bulge", "Plastic past the line's end"),
-            ("walls.melt_shrink", "Volume lost while setting"),
+            ("walls.melt_shrink", "Empty: from the plastic"),
             ("walls.pull_share", "Rest lowers the top"),
         ],
     ),
@@ -545,6 +545,7 @@ fn unset(config: &mut SimConfig, path: &str) {
         "printer.nozzle_c" => config.printer.nozzle_c = None,
         "printer.advance_curve" => config.printer.advance_curve = None,
         "fluid.melt_zone_mm" => config.fluid.melt_zone_mm = None,
+        "walls.melt_shrink" => config.walls.melt_shrink = None,
         "printer.acceleration" => config.printer.acceleration = None,
         "printer.corner_velocity" => config.printer.corner_velocity = None,
         _ => {}
@@ -623,6 +624,10 @@ mod tests {
         assert!(typed(&mut c, "printer.nozzle_c", "240"));
         assert!(typed(&mut c, "printer.nozzle_c", ""));
         assert_eq!(c.printer.nozzle_c, None);
+        assert!(typed(&mut c, "walls.melt_shrink", "0.1"));
+        assert_eq!(c.walls.melt_shrink, Some(0.1));
+        assert!(typed(&mut c, "walls.melt_shrink", ""));
+        assert_eq!(c.walls.melt_shrink, None);
         assert!(typed(&mut c, "seed", "16777217"));
         assert_eq!(c.seed, 16_777_217);
     }

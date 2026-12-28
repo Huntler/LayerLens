@@ -452,7 +452,7 @@ fn simulation(ui: &mut Ui, model: &mut Model<'_>, out: &mut Vec<Action>) {
     }
     let now = model.method;
     let hint =
-        "Accurate solves how the melt flows: minutes for a small print, hours for a big one. Balanced takes up to a few minutes, quick seconds.";
+        "Accurate solves how the melt flows: seconds for a small print, minutes for a big one. Balanced takes less than half as long, quick seconds.";
     if let Some(v) = choice(ui, "Method", hint, &METHODS, |v| v == now)
         && v != now
     {

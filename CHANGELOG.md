@@ -14,8 +14,7 @@ The simulation calculates how the melt flows, instead of laying lines by rules. 
 
 ### Known limits
 
-- ACCURATE is slow: minutes for a small print, hours for a large one. Making it faster is planned for the next version. BALANCED takes as
-  long as before.
+- ACCURATE takes longer than BALANCED: on a computer with 8 cores about 10 seconds for a Benchy and one to two minutes for a large plate.
 - IMPROVE compares its versions with BALANCED.
 
 ## 0.1.0-rc.3
