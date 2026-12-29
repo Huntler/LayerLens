@@ -3,7 +3,7 @@
 ## 0.1.0-rc.4
 
 The simulation calculates how the melt flows, instead of laying lines by rules. Built with
-[layerlens-engine](https://github.com/Huntler/layerlens-engine) v0.1.0-rc.3.
+[layerlens-engine](https://github.com/Huntler/layerlens-engine) v0.1.0-rc.4.
 
 ### New
 
