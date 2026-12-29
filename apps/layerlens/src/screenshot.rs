@@ -791,6 +791,7 @@ mod tests {
         std::fs::write(&other, layerlens_gcode::synth::cylinder(20.0, 3.0, [50.0, 50.0])).expect("print");
         let ctx = egui::Context::default();
         let mut app = App::with_scenes(&ctx, rs, true, &[]);
+        app.sim.config.method = layerlens_simulate::config::Method::Process;
         let shown = |app: &App| app.shown_scene().expect("a scene").id();
         app.open(file.clone(), None);
         frame(&ctx, &mut app);

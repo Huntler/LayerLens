@@ -471,9 +471,9 @@ impl App {
             let bopts = voxel::BuildOptions { core_depth_mm: 3.0 * max_td, ..Default::default() };
             let volume = voxel::build_with(&paths, res, &render::budget(&device), &bopts, progress, cancel).map_err(|e| e.to_string())?;
             let volume = Arc::new(volume);
-            // `finish_load` starts the simulation. The slow method shows the print while it grows, from an empty plate;
+            // `finish_load` starts the simulation. The slow methods show the print while it grows, from an empty plate;
             // the quick one has the sliced print to look at until it is done.
-            let grows = sim.as_ref().is_some_and(|c| c.method == Method::Process);
+            let grows = sim.as_ref().is_some_and(|c| c.method != Method::Fast);
             progress.report("UPLOADING", 0.0);
             let target = sim::Target { device: &device, queue: &queue, filaments: &filaments, setting: setting.clone() };
             let scene = target.scene(volume.clone(), grows.then(Default::default).as_ref(), cancel)?;
@@ -831,7 +831,7 @@ impl App {
             };
             let target = || sim::Target { device: &device, queue: &queue, filaments: &filaments, setting: setting.clone() };
             let mut print = match &sim {
-                Some(c) if live && c.method == Method::Process => {
+                Some(c) if live && c.method != Method::Fast => {
                     let empty = target().scene(v.clone(), Some(&Default::default()), cancel)?;
                     empty.set_view(view);
                     let [cx, cy, _] = base_paths.model_bounds.center();

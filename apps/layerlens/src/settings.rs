@@ -33,7 +33,7 @@ const DETAILS: [(&str, Resolution); 3] = [("FAST", Resolution::Draft), ("NORMAL"
 /// The samples of the picture while you work.
 const SAMPLES: [(&str, u32); 3] = [("QUICK", 16), ("BALANCED", 64), ("BEST", 256)];
 /// The two ways to simulate.
-const METHODS: [(&str, Method); 2] = [("ACCURATE", Method::Process), ("QUICK", Method::Fast)];
+const METHODS: [(&str, Method); 3] = [("ACCURATE", Method::Fluid), ("BALANCED", Method::Process), ("QUICK", Method::Fast)];
 
 #[cfg(not(target_os = "macos"))]
 macro_rules! cmd {
@@ -451,7 +451,8 @@ fn simulation(ui: &mut Ui, model: &mut Model<'_>, out: &mut Vec<Action>) {
         out.push(Action::SwitchSimulation(on));
     }
     let now = model.method;
-    let hint = "Accurate follows every move and takes up to two minutes. Quick takes seconds.";
+    let hint =
+        "Accurate solves how the melt flows: seconds for a small print, minutes for a big one. Balanced takes less than half as long, quick seconds.";
     if let Some(v) = choice(ui, "Method", hint, &METHODS, |v| v == now)
         && v != now
     {
@@ -554,7 +555,7 @@ mod tests {
                     budget_bytes: 2 << 30,
                     downgrade: Some("Hero needs more memory than the card has."),
                     simulation: false,
-                    method: Method::Process,
+                    method: Method::Fluid,
                     filaments: 12,
                     library_unsaved: true,
                     folder: Some(Path::new("/home/someone/.config/layerlens/with/a/rather/long/way/to/it")),

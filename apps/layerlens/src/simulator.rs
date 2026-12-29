@@ -90,7 +90,7 @@ const GROUPS: &[(&str, &[Row])] = &[
             ("walls.nozzle_push_n_mm", "More: lumps grow sooner"),
             ("walls.tears_at", "Low: small lumps, high: large"),
             ("walls.end_bulge", "Plastic past the line's end"),
-            ("walls.melt_shrink", "Volume lost while setting"),
+            ("walls.melt_shrink", "Empty: from the plastic"),
             ("walls.pull_share", "Rest lowers the top"),
         ],
     ),
@@ -102,6 +102,16 @@ const GROUPS: &[(&str, &[Row])] = &[
             ("air.chamber_fan_m_s", "Stirs the air"),
             ("air.holds_from", "Low: steep overhangs hold"),
             ("air.link_mm", "Small: finer but slower"),
+        ],
+    ),
+    (
+        "MELT",
+        &[
+            ("fluid.face", "Wide: lines pressed flatter"),
+            ("fluid.melt_zone_mm", "Empty: from the file"),
+            ("fluid.cells", "More: finer but much slower"),
+            ("printer.z_stiffness_n_mm", "Low: nozzle rides up"),
+            ("printer.feeds", "Less: the feeder slips"),
         ],
     ),
     (
@@ -313,7 +323,7 @@ fn simple(ui: &mut Ui, p: &mut Panel) -> bool {
     section(ui, "PRINTER TYPE");
     let mut done = printer_type(ui, &mut config.printer.kinematics);
     section(ui, "METHOD");
-    done |= method(ui, config, ["ACCURATE", "QUICK"]);
+    done |= method(ui, config, ["ACCURATE", "BALANCED", "QUICK"]);
     section(ui, "HOW STRONG ARE THE FLAWS");
     for (name, path) in FLAWS {
         done |= flaw(ui, name, path, config);
@@ -342,9 +352,9 @@ pub fn printer_type(ui: &mut Ui, kind: &mut Option<Kinematics>) -> bool {
     std::mem::replace(kind, kinds[i]) != kinds[i]
 }
 
-/// The two ways to simulate, under the given names.
-fn method(ui: &mut Ui, config: &mut SimConfig, names: [&str; 2]) -> bool {
-    let all = [Method::Process, Method::Fast];
+/// The three ways to simulate, under the given names.
+fn method(ui: &mut Ui, config: &mut SimConfig, names: [&str; 3]) -> bool {
+    let all = [Method::Fluid, Method::Process, Method::Fast];
     let clicked = theme::cells(ui, &names, all.iter().position(|m| *m == config.method), true).map(|i| all[i]);
     let changed = clicked.is_some_and(|m| m != config.method);
     config.method = clicked.unwrap_or(config.method);
@@ -534,6 +544,8 @@ fn unset(config: &mut SimConfig, path: &str) {
         "printer.chamber_c" => config.printer.chamber_c = None,
         "printer.nozzle_c" => config.printer.nozzle_c = None,
         "printer.advance_curve" => config.printer.advance_curve = None,
+        "fluid.melt_zone_mm" => config.fluid.melt_zone_mm = None,
+        "walls.melt_shrink" => config.walls.melt_shrink = None,
         "printer.acceleration" => config.printer.acceleration = None,
         "printer.corner_velocity" => config.printer.corner_velocity = None,
         _ => {}
@@ -554,7 +566,7 @@ fn choice(ui: &mut Ui, path: &str, note: &str, config: &mut SimConfig) -> bool {
     let Some(c) = SimConfig::choices().iter().find(|c| c.path == path) else { return false };
     heading(ui, c.label, note, c.help, 0.0);
     let changed = match path {
-        "method" => method(ui, config, ["PROCESS", "FAST"]),
+        "method" => method(ui, config, ["FLUID", "PROCESS", "FAST"]),
         "printer.input_shaper.type" => {
             let kinds = [ShaperType::None, ShaperType::Zv, ShaperType::Mzv];
             let kind = &mut config.printer.input_shaper.kind;
@@ -612,6 +624,10 @@ mod tests {
         assert!(typed(&mut c, "printer.nozzle_c", "240"));
         assert!(typed(&mut c, "printer.nozzle_c", ""));
         assert_eq!(c.printer.nozzle_c, None);
+        assert!(typed(&mut c, "walls.melt_shrink", "0.1"));
+        assert_eq!(c.walls.melt_shrink, Some(0.1));
+        assert!(typed(&mut c, "walls.melt_shrink", ""));
+        assert_eq!(c.walls.melt_shrink, None);
         assert!(typed(&mut c, "seed", "16777217"));
         assert_eq!(c.seed, 16_777_217);
     }
